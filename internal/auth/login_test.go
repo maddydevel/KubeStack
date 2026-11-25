@@ -71,7 +71,10 @@ func fakeIdP(t *testing.T, groups ...string) (srv *httptest.Server, mint func(ma
 func loginCallback(t *testing.T, mux *http.ServeMux) *http.Request {
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("GET", "/auth/login", nil))
-	_, err := http.Get(w.Header().Get("Location"))
+	res, err := http.Get(w.Header().Get("Location")) // fails: the callback host doesn't exist
+	if err == nil {
+		res.Body.Close()
+	}
 	uerr, ok := err.(*url.Error)
 	if !ok {
 		t.Fatalf("no callback redirect: %v", err)
