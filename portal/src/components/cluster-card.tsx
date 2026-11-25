@@ -477,7 +477,7 @@ function NodesInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
             onChange={(e) => setConfirmTyped(e.target.value)}
             className="w-full rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
             placeholder={selected}
-            aria-label="Cluster name confirmation"
+            aria-label="Node name confirmation"
           />
           {err && <p className="text-[10px] text-danger mt-1">{err}</p>}
           <div className="flex justify-end gap-2 mt-2">

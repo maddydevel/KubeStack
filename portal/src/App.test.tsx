@@ -163,15 +163,16 @@ test("restore needs the cluster name typed and sends an idempotency key", async 
   expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
 });
 
-test("node removal needs the node name typed", async () => {
+test("node removal needs the node name typed and sends an idempotency key", async () => {
   const user = userEvent.setup();
   renderApp();
   await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Nodes" }));
   await user.click(await screen.findByRole("button", { name: "Remove cp-0" }));
-  await user.type(screen.getByLabelText("Cluster name confirmation"), "cp-0");
+  await user.type(screen.getByLabelText("Node name confirmation"), "cp-0");
   await user.click(screen.getByRole("button", { name: "Remove node" }));
   const call = fetchMock.mock.calls.find(([, i]) => i?.method === "DELETE")!;
   expect(call[0]).toBe("/api/v1/clusters/prod-eu/nodes/cp-0");
+  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
 });
 
 test("connect builds a credential-free kubeconfig that logs in via the user's IdP", () => {
