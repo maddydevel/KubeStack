@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,7 +21,11 @@ import (
 
 // fakeIdP is a minimal OIDC provider: discovery, JWKS and a token endpoint that checks PKCE.
 // mint signs arbitrary claims with the IdP's key.
-func fakeIdP(t *testing.T) (srv *httptest.Server, mint func(map[string]any) string) {
+// groups overrides the ID token's groups claim (default ["admins"]).
+func fakeIdP(t *testing.T, groups ...string) (srv *httptest.Server, mint func(map[string]any) string) {
+	if len(groups) == 0 {
+		groups = []string{"admins"}
+	}
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	sig, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "k"}}, nil)
 	mint = func(c map[string]any) string {
@@ -53,13 +58,52 @@ func fakeIdP(t *testing.T) (srv *httptest.Server, mint func(map[string]any) stri
 			return
 		}
 		raw, _ := jwt.Signed(sig).Claims(map[string]any{"iss": srv.URL, "aud": "portal", "sub": "u1", "email": "alice@example.com",
-			"groups": []string{"admins"}, "nonce": nonce, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}).Serialize()
+			"groups": groups, "nonce": nonce, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}).Serialize()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "id_token": raw, "expires_in": 3600})
 	})
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv, mint
+}
+
+// loginCallback drives /auth/login and the IdP redirect, returning the callback request to replay.
+func loginCallback(t *testing.T, mux *http.ServeMux) *http.Request {
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/auth/login", nil))
+	_, err := http.Get(w.Header().Get("Location"))
+	uerr, ok := err.(*url.Error)
+	if !ok {
+		t.Fatalf("no callback redirect: %v", err)
+	}
+	cb, _ := url.Parse(uerr.URL)
+	req := httptest.NewRequest("GET", cb.RequestURI(), nil)
+	req.AddCookie(w.Result().Cookies()[0])
+	return req
+}
+
+func TestOversizedIDTokenFailsClearly(t *testing.T) {
+	many := make([]string, 200)
+	for i := range many {
+		many[i] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i) // Entra-style group object IDs
+	}
+	idp, _ := fakeIdP(t, many...)
+	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	o.NewLogin("", "http://kubestack.test/auth/callback").Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, loginCallback(t, mux))
+	for _, c := range w.Result().Cookies() {
+		if c.Name == SessionCookie && c.Value != "" {
+			t.Fatalf("set a %d-byte session cookie the browser would drop", len(c.Value))
+		}
+	}
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "too large") {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
 }
 
 func TestLoginFlow(t *testing.T) {

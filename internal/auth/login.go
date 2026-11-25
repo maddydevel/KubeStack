@@ -17,6 +17,8 @@ import (
 const (
 	SessionCookie = "kubestack_session"
 	flowCookie    = "kubestack_login"
+	// maxCookieBytes leaves room for attributes within the 4096-byte per-cookie browser limit.
+	maxCookieBytes = 3900
 )
 
 // Login is the portal's OIDC authorization-code flow (with PKCE and nonce). The session cookie
@@ -83,6 +85,13 @@ func (l *Login) callback(w http.ResponseWriter, r *http.Request) {
 	idt, err := l.o.v.Verify(r.Context(), raw)
 	if err != nil || idt.Nonce != parts[1] {
 		http.Error(w, "login failed", http.StatusUnauthorized)
+		return
+	}
+	// Browsers silently drop cookies over 4096 bytes, which would loop the user back to login.
+	if len(SessionCookie)+len(raw) > maxCookieBytes {
+		slog.Warn("oidc id token too large for a session cookie", "bytes", len(raw))
+		http.Error(w, "login failed: the identity provider's ID token is too large for a browser cookie; "+
+			"ask your administrator to limit the groups claim", http.StatusUnauthorized)
 		return
 	}
 	// SameSite=Lax so the IdP's top-level redirect back still carries it; CSRF is handled by CSRFHeader.
