@@ -187,3 +187,37 @@ func TestUnverifiedEmailIsNotIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedTokens(t *testing.T) {
+	idp, mint := fakeIdP(t)
+	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, foreign := fakeIdP(t) // same claims, signed by an unrelated key
+	now := time.Now()
+	ok := func() map[string]any {
+		return map[string]any{"iss": idp.URL, "aud": "portal", "sub": "u1", "exp": now.Add(time.Hour).Unix(), "iat": now.Unix()}
+	}
+	expired, wrongIss := ok(), ok()
+	expired["exp"] = now.Add(-time.Hour).Unix()
+	wrongIss["iss"] = "https://evil.example"
+	for name, tok := range map[string]string{
+		"expired":      mint(expired),
+		"wrong issuer": mint(wrongIss),
+		"foreign key":  foreign(ok()),
+		"unsigned":     "eyJhbGciOiJub25lIn0." + strings.Split(mint(ok()), ".")[1] + ".",
+		"not a jwt":    "garbage",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		if u, err := o.Authenticate(r); err == nil {
+			t.Errorf("%s: accepted as %q", name, u.Name)
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+mint(ok()))
+	if _, err := o.Authenticate(r); err != nil {
+		t.Fatalf("control token rejected: %v", err)
+	}
+}
