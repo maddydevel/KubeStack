@@ -1,5 +1,6 @@
 // Copyright 2026 The KubeStack Authors. All rights reserved.
 import { useState, useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api, registrationScript, type Cluster, type Access, type Operation } from "../api";
 import { StatusIndicator } from "./status-indicator";
 
@@ -437,6 +438,7 @@ function ScheduleForm({ c }: { c: Cluster }) {
   const [retention, setRetention] = useState(String(c.snapshotSchedule?.retention ?? 5));
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, setPending] = useState(false);
+  const qc = useQueryClient();
 
   return (
     <form
@@ -447,6 +449,9 @@ function ScheduleForm({ c }: { c: Cluster }) {
         try {
           const saved = await api.setSnapshotSchedule(c.id, { cron: cron.trim(), retention: Number(retention) });
           setMsg({ ok: true, text: `Saved: ${saved.snapshotSchedule?.cron}, keeping ${saved.snapshotSchedule?.retention}` });
+          // Reopening the panel must show the new schedule, not the last poll's.
+          qc.invalidateQueries({ queryKey: ["clusters"] });
+          qc.invalidateQueries({ queryKey: ["audit"] });
         } catch (err) {
           setMsg({ ok: false, text: (err as { message?: string })?.message ?? "Saving the schedule failed" });
         } finally {

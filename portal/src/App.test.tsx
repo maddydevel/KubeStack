@@ -263,9 +263,13 @@ test("snapshot schedule is saved and server validation errors are shown", async 
   await user.type(cron, "0 */6 * * *");
   await user.clear(screen.getByLabelText("Keep"));
   await user.type(screen.getByLabelText("Keep"), "12");
+  const listCalls = () => fetchMock.mock.calls.filter(([u, i]) => String(u).endsWith("/clusters") && i?.method === "GET").length;
+  const before = listCalls();
   await user.click(save);
   expect((await screen.findByText(/^Saved:/)).textContent).toBe("Saved: 0 */6 * * *, keeping 12");
   const call = [...fetchMock.mock.calls].reverse().find(([u]) => String(u).endsWith("/snapshot-schedule"))!;
   expect(call[1].method).toBe("PUT");
   expect(JSON.parse(call[1].body)).toEqual({ cron: "0 */6 * * *", retention: 12 });
+  // The cluster list is refetched so the card reflects the saved schedule without waiting for the poll.
+  await vi.waitFor(() => expect(listCalls()).toBeGreaterThan(before));
 });
