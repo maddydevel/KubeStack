@@ -329,3 +329,33 @@ func TestCreateAuditHoldsNoServerSecrets(t *testing.T) {
 		t.Fatalf("response leaks CA: %s", w.Body)
 	}
 }
+
+func TestSnapshotSchedule(t *testing.T) {
+	h, eng, st := setup("admins")
+	const path = "/api/v1/clusters/prod-eu/snapshot-schedule"
+	if w := do(h, "PUT", path, `{"cron":"@daily","retention":5}`, ""); w.Code != 422 {
+		t.Fatalf("invalid cron: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "PUT", "/api/v1/clusters/analytics-eks/snapshot-schedule", `{"cron":"0 */6 * * *","retention":5}`, ""); w.Code != http.StatusConflict {
+		t.Fatalf("hosted cluster must be refused: %d %s", w.Code, w.Body)
+	}
+	w := do(h, "PUT", path, `{"cron":"0 */6 * * *","retention":12}`, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"snapshotSchedule":{"cron":"0 */6 * * *","retention":12}`) {
+		t.Fatalf("set: %d %s", w.Code, w.Body)
+	}
+	if c, _ := eng.GetCluster(context.Background(), "prod-eu"); c.SnapshotSchedule == nil || c.SnapshotSchedule.Retention != 12 {
+		t.Fatalf("engine not updated: %+v", c.SnapshotSchedule)
+	}
+	recs, _ := st.ListAudit(context.Background(), 20)
+	var found bool
+	for _, r := range recs {
+		found = found || (r.Action == "snapshot-schedule" && r.Result == audit.ResultSuccess && r.ClusterID == "prod-eu")
+	}
+	if !found {
+		t.Fatalf("no audit record: %+v", recs)
+	}
+	hv, _, _ := setup() // not in the admin group
+	if w := do(hv, "PUT", path, `{"cron":"0 */6 * * *","retention":12}`, ""); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin: %d", w.Code)
+	}
+}

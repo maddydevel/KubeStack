@@ -164,6 +164,17 @@ func (e *Engine) CreateSnapshot(_ context.Context, id string) error {
 	return nil
 }
 
+func (e *Engine) SetSnapshotSchedule(_ context.Context, id string, s domain.SnapshotSchedule) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	c.SnapshotSchedule = &s // a fresh pointer: clusters handed out earlier keep their own value
+	return nil
+}
+
 func (e *Engine) RestoreSnapshot(_ context.Context, id, snapshot string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()

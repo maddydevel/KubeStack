@@ -64,6 +64,7 @@ func (s *Server) Routes(portalDir string) http.Handler {
 	mux.Handle("GET /api/v1/clusters/{id}/registration", s.wrap(true, false, s.registration))
 	mux.Handle("GET /api/v1/clusters/{id}/snapshots", s.wrap(false, false, s.listSnapshots))
 	mux.Handle("POST /api/v1/clusters/{id}/snapshots", s.wrap(true, false, s.createSnapshot))
+	mux.Handle("PUT /api/v1/clusters/{id}/snapshot-schedule", s.wrap(true, false, s.setSnapshotSchedule))
 	mux.Handle("POST /api/v1/clusters/{id}/restore", s.wrap(true, true, s.restoreSnapshot))
 	mux.Handle("GET /api/v1/clusters/{id}/nodes", s.wrap(false, false, s.listNodes))
 	mux.Handle("DELETE /api/v1/clusters/{id}/nodes/{node}", s.wrap(true, true, s.removeNode))
@@ -368,6 +369,28 @@ func (s *Server) createSnapshot(r *http.Request, u auth.User) reply {
 		return s.lifecycleErr(err)
 	}
 	return reply{http.StatusAccepted, map[string]string{"status": "snapshot requested"}}
+}
+
+func (s *Server) setSnapshotSchedule(r *http.Request, u auth.User) reply {
+	var req domain.SnapshotSchedule
+	if err := decode(r, &req); err != nil {
+		return fail(http.StatusBadRequest, "invalid JSON body")
+	}
+	if err := req.Validate(); err != nil {
+		return fail(http.StatusUnprocessableEntity, err.Error())
+	}
+	c, rep := s.gate(r, domain.OpSchedule)
+	if rep != nil {
+		return *rep
+	}
+	after := c
+	after.SnapshotSchedule = &req
+	if err := s.lifecycle(r.Context(), u, "snapshot-schedule", c.ID, c.SnapshotSchedule, req, func() error {
+		return s.Engine.SetSnapshotSchedule(r.Context(), c.ID, req)
+	}); err != nil {
+		return s.lifecycleErr(err)
+	}
+	return reply{http.StatusOK, view(after)}
 }
 
 func (s *Server) restoreSnapshot(r *http.Request, u auth.User) reply {

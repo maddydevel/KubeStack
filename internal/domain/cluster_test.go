@@ -58,6 +58,7 @@ func TestAllowedByTier(t *testing.T) {
 		{att, OpSnapshot, false}, {att, OpRestore, false}, {att, OpDelete, true}, {att, OpRegister, true}, {att, OpUpgrade, false},
 		{host, OpRegister, false}, {host, OpDelete, false}, {host, OpRestore, false},
 		{Cluster{Tier: TierAttached, UpgradeOwner: OwnerRancher}, OpUpgrade, false},
+		{prov, OpSchedule, true}, {att, OpSchedule, false}, {host, OpSchedule, false},
 	} {
 		if ok, why := tc.c.Allowed(tc.op); ok != tc.want || (!ok && why == "") {
 			t.Errorf("%s %s: allowed=%v (%q), want %v", tc.c.Tier, tc.op, ok, why, tc.want)
@@ -103,5 +104,26 @@ func TestValidate(t *testing.T) {
 	}
 	if (ImportRequest{Name: "edge"}).Validate() != nil || (ImportRequest{Name: "a_b"}).Validate() == nil {
 		t.Error("ImportRequest name validation")
+	}
+}
+
+func TestSnapshotScheduleValidate(t *testing.T) {
+	for _, tc := range []struct {
+		s  SnapshotSchedule
+		ok bool
+	}{
+		{SnapshotSchedule{"0 */6 * * *", 5}, true},
+		{SnapshotSchedule{"15 1,13 * * 1-5", 1000}, true},
+		{SnapshotSchedule{"0 */6 * *", 5}, false},       // 4 fields
+		{SnapshotSchedule{"0 */6 * * * *", 5}, false},   // 6 fields
+		{SnapshotSchedule{"0  */6 * * *", 5}, false},    // double space
+		{SnapshotSchedule{"@daily", 5}, false},          // macros not accepted
+		{SnapshotSchedule{"0 */6 * * $(id)", 5}, false}, // only cron characters
+		{SnapshotSchedule{"0 */6 * * *", 0}, false},
+		{SnapshotSchedule{"0 */6 * * *", 1001}, false},
+	} {
+		if err := tc.s.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%+v: err=%v, want ok=%v", tc.s, err, tc.ok)
+		}
 	}
 }

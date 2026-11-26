@@ -229,3 +229,24 @@ func TestAuditUnavailableRefuses(t *testing.T) {
 type failingSink struct{}
 
 func (failingSink) AddAudit(context.Context, audit.Record) error { return errors.New("db down") }
+
+func TestSnapshotScheduleConverges(t *testing.T) {
+	obj := ksc("prod-eu", "provisioned", "", "")
+	obj.Spec.SnapshotSchedule = &v1alpha1.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}
+	e := setup(t, obj)
+	e.reconcile(t, "prod-eu")
+	e.reconcile(t, "prod-eu") // already converged: no second engine call or audit record
+	if c, _ := e.eng.GetCluster(context.Background(), "prod-eu"); c.SnapshotSchedule == nil || c.SnapshotSchedule.Cron != "0 */6 * * *" {
+		t.Fatalf("schedule not applied: %+v", c.SnapshotSchedule)
+	}
+	if a := strings.Join(actions(t, e.st), ","); a != "snapshot-schedule:attempt,snapshot-schedule:success" {
+		t.Fatalf("audit: %s", a)
+	}
+
+	att := ksc("legacy-k3s", "attached", "", "")
+	att.Spec.SnapshotSchedule = &v1alpha1.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}
+	e = setup(t, att)
+	if c := synced(t, e.reconcile(t, "legacy-k3s")); c.Status != metav1.ConditionFalse || !strings.Contains(c.Message, "snapshot schedule not permitted") {
+		t.Fatalf("attached: %+v", c)
+	}
+}

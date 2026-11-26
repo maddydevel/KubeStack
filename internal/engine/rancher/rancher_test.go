@@ -314,3 +314,28 @@ func TestBumpGenerationConflicts(t *testing.T) {
 		t.Fatalf("concurrent same-operation request must be refused: %v", err)
 	}
 }
+
+func TestSnapshotSchedule(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(u("provisioning.cattle.io/v1", "Cluster", namespace, "rke", nil, map[string]any{
+		"spec": map[string]any{"kubernetesVersion": "v1.34.12+rke2r1", "rkeConfig": map[string]any{
+			"etcd": map[string]any{"s3": map[string]any{"bucket": "keep-me"}}}},
+	}))
+	if c, _ := e.GetCluster(ctx, "rke"); c.SnapshotSchedule != nil {
+		t.Fatalf("unset schedule reported as %+v", c.SnapshotSchedule)
+	}
+	if err := e.SetSnapshotSchedule(ctx, "rke", domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.GetCluster(ctx, "rke")
+	if err != nil || c.SnapshotSchedule == nil || *c.SnapshotSchedule != (domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}) {
+		t.Fatalf("schedule round trip: %+v %v", c.SnapshotSchedule, err)
+	}
+	p, _ := e.prov().Get(ctx, "rke", metav1.GetOptions{})
+	if b, _, _ := unstructured.NestedString(p.Object, "spec", "rkeConfig", "etcd", "s3", "bucket"); b != "keep-me" {
+		t.Fatalf("patch clobbered other etcd settings: %v", p.Object["spec"])
+	}
+	if err := e.SetSnapshotSchedule(ctx, "missing", domain.SnapshotSchedule{Cron: "0 * * * *", Retention: 1}); !errors.Is(err, engine.ErrNotFound) {
+		t.Fatalf("missing cluster: %v", err)
+	}
+}

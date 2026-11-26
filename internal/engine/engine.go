@@ -27,6 +27,8 @@ type Engine interface {
 	DeleteCluster(ctx context.Context, id string) error
 	Snapshots(ctx context.Context, id string) ([]domain.Snapshot, error)
 	CreateSnapshot(ctx context.Context, id string) error
+	// SetSnapshotSchedule sets recurring etcd snapshots; the cluster reports it as SnapshotSchedule.
+	SetSnapshotSchedule(ctx context.Context, id string, s domain.SnapshotSchedule) error
 	// RestoreSnapshot restores etcd only; the cluster's configuration and version are kept.
 	RestoreSnapshot(ctx context.Context, id, snapshot string) error
 	Nodes(ctx context.Context, id string) ([]domain.Node, error)

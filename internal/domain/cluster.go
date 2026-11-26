@@ -6,6 +6,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -35,10 +36,11 @@ const (
 	OpSnapshot Operation = "snapshot" // take an etcd snapshot
 	OpRestore  Operation = "restore"  // restore etcd from a snapshot (destructive)
 	OpRemove   Operation = "removeNode"
-	OpAccess   Operation = "access" // direct API access with the user's own identity
+	OpAccess   Operation = "access"           // direct API access with the user's own identity
+	OpSchedule Operation = "snapshotSchedule" // set recurring etcd snapshots
 )
 
-var Operations = []Operation{OpUpgrade, OpDelete, OpRegister, OpSnapshot, OpRestore, OpRemove, OpAccess}
+var Operations = []Operation{OpUpgrade, OpDelete, OpRegister, OpSnapshot, OpRestore, OpRemove, OpAccess, OpSchedule}
 
 type Cluster struct {
 	ID                string       `json:"id"`
@@ -47,6 +49,32 @@ type Cluster struct {
 	UpgradeOwner      UpgradeOwner `json:"upgradeOwner"`
 	KubernetesVersion string       `json:"kubernetesVersion"`
 	Ready             bool         `json:"ready"`
+	// SnapshotSchedule is nil when the engine's default applies.
+	SnapshotSchedule *SnapshotSchedule `json:"snapshotSchedule,omitempty"`
+}
+
+type SnapshotSchedule struct {
+	Cron      string `json:"cron"`
+	Retention int    `json:"retention"` // snapshots kept per node
+}
+
+var cronField = regexp.MustCompile(`^[0-9*/,-]+$`)
+
+// Validate checks the shape only; the engine is the authority on cron semantics.
+func (s SnapshotSchedule) Validate() error {
+	f := strings.Fields(s.Cron)
+	if len(f) != 5 || strings.Join(f, " ") != s.Cron {
+		return fmt.Errorf("cron must be 5 space-separated fields (minute hour day month weekday), e.g. \"0 */6 * * *\"")
+	}
+	for _, x := range f {
+		if !cronField.MatchString(x) {
+			return fmt.Errorf("cron field %q may only contain digits and * / , -", x)
+		}
+	}
+	if s.Retention < 1 || s.Retention > 1000 {
+		return fmt.Errorf("retention must be between 1 and 1000 snapshots")
+	}
+	return nil
 }
 
 // Allowed is the single capability gate: the API enforces it and the UI shows its reason.
@@ -73,7 +101,7 @@ func (c Cluster) Allowed(op Operation) (bool, string) {
 		return false, fmt.Sprintf("%s clusters do not support %s from KubeStack", c.Tier, op)
 	}
 	switch op {
-	case OpDelete, OpSnapshot, OpRestore, OpRemove, OpAccess:
+	case OpDelete, OpSnapshot, OpRestore, OpRemove, OpAccess, OpSchedule:
 		return true, ""
 	case OpUpgrade:
 		switch c.UpgradeOwner {

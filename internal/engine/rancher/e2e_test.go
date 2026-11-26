@@ -179,6 +179,15 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("etcdSnapshotRestore rejected: %v", err)
 	}
 
+	// The CRD schema must keep (not prune) the schedule fields, and the webhook must accept them.
+	want := domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}
+	if err := e.SetSnapshotSchedule(ctx, name, want); err != nil {
+		t.Fatalf("snapshot schedule rejected: %v", err)
+	}
+	if got, err := e.GetCluster(ctx, name); err != nil || got.SnapshotSchedule == nil || *got.SnapshotSchedule != want {
+		t.Fatalf("snapshot schedule not stored: %+v %v", got.SnapshotSchedule, err)
+	}
+
 	if err := e.UpgradeCluster(ctx, name, version); err != nil {
 		t.Fatalf("upgrade patch rejected: %v", err)
 	}

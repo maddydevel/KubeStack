@@ -96,6 +96,11 @@ func toDomain(p, mgmt *unstructured.Unstructured, versionMgmtDefault bool) domai
 	// spec.rkeConfig present => RKE2/K3s cluster provisioned by the engine, which owns the version.
 	if _, ok, _ := unstructured.NestedMap(p.Object, "spec", "rkeConfig"); ok {
 		c.Tier, c.UpgradeOwner = domain.TierProvisioned, domain.OwnerRancher
+		cron, _, _ := unstructured.NestedString(p.Object, "spec", "rkeConfig", "etcd", "snapshotScheduleCron")
+		keep, _, _ := unstructured.NestedInt64(p.Object, "spec", "rkeConfig", "etcd", "snapshotRetention")
+		if cron != "" {
+			c.SnapshotSchedule = &domain.SnapshotSchedule{Cron: cron, Retention: int(keep)}
+		}
 		return c
 	}
 	if mgmt == nil {
@@ -367,6 +372,15 @@ func (e *Engine) bumpGeneration(ctx context.Context, id, field string, extra map
 
 func (e *Engine) CreateSnapshot(ctx context.Context, id string) error {
 	return e.bumpGeneration(ctx, id, "etcdSnapshotCreate", nil)
+}
+
+// SetSnapshotSchedule sets rkeConfig.etcd.{snapshotScheduleCron,snapshotRetention} (Rancher v2.15.3
+// pkg/apis/rke.cattle.io/v1 ETCD), which Rancher passes to RKE2 as etcd-snapshot-schedule-cron/-retention.
+func (e *Engine) SetSnapshotSchedule(ctx context.Context, id string, s domain.SnapshotSchedule) error {
+	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"rkeConfig": map[string]any{"etcd": map[string]any{
+		"snapshotScheduleCron": s.Cron, "snapshotRetention": s.Retention}}}})
+	_, err := e.prov().Patch(ctx, id, types.MergePatchType, patch, metav1.PatchOptions{})
+	return mapErr(err)
 }
 
 // RestoreSnapshot uses restoreRKEConfig "none": etcd data only, keeping the current version and config.
