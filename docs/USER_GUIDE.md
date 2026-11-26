@@ -50,6 +50,8 @@ Clusters managed by the cloud provider (`upgradeOwner: cloud`) cannot be upgrade
 2. The etcd snapshot is stored by Rancher.
 3. Snapshots older than 24 hours block upgrades; take a fresh one before upgrading.
 
+To snapshot automatically, set **Snapshot schedule** (a 5-field cron such as `0 */6 * * *`) and **Keep** (snapshots kept per node) in the same panel, then **Save schedule**. A schedule that runs at least daily keeps the cluster upgradable.
+
 ## Restore from a snapshot
 
 1. Click **Restore** and choose a snapshot.

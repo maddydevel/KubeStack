@@ -13,6 +13,7 @@ const OP_LABELS: Record<Operation, string> = {
   restore: "Restore",
   removeNode: "Remove node",
   access: "Access",
+  snapshotSchedule: "Snapshot schedule",
 };
 
 export default function ClusterCard({ c, versions, className }: ClusterCardProps) {
@@ -392,6 +393,7 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         ))}
         {snaps.length === 0 && <li className="px-2 py-2 text-[10px] text-text-quaternary">No snapshots yet.</li>}
       </ul>
+      {c.operations.snapshotSchedule?.allowed && <ScheduleForm c={c} />}
       {selected && (
         <div className="mt-2 surface p-2 rounded border border-white/5">
           <p className="text-[10px] text-text-tertiary mb-1">
@@ -427,6 +429,61 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         </div>
       )}
     </div>
+  );
+}
+
+function ScheduleForm({ c }: { c: Cluster }) {
+  const [cron, setCron] = useState(c.snapshotSchedule?.cron ?? "");
+  const [retention, setRetention] = useState(String(c.snapshotSchedule?.retention ?? 5));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, setPending] = useState(false);
+
+  return (
+    <form
+      className="mb-2 flex flex-wrap items-end gap-2 border-t border-white/5 pt-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setPending(true);
+        try {
+          const saved = await api.setSnapshotSchedule(c.id, { cron: cron.trim(), retention: Number(retention) });
+          setMsg({ ok: true, text: `Saved: ${saved.snapshotSchedule?.cron}, keeping ${saved.snapshotSchedule?.retention}` });
+        } catch (err) {
+          setMsg({ ok: false, text: (err as { message?: string })?.message ?? "Saving the schedule failed" });
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label className="flex flex-col text-[10px] text-text-tertiary">
+        Snapshot schedule (cron)
+        <input
+          value={cron}
+          onChange={(e) => setCron(e.target.value)}
+          placeholder={c.snapshotSchedule ? undefined : "engine default"}
+          className="w-36 rounded bg-white/5 px-2 py-1 font-mono text-xs border border-white/5 text-text-secondary"
+        />
+      </label>
+      <label className="flex flex-col text-[10px] text-text-tertiary">
+        Keep
+        <input
+          type="number"
+          min={1}
+          max={1000}
+          value={retention}
+          onChange={(e) => setRetention(e.target.value)}
+          className="w-16 rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
+        />
+      </label>
+      <button type="submit" disabled={pending || cron.trim() === ""} className="btn-ghost px-2 py-1 text-[10px] disabled:opacity-50">
+        Save schedule
+      </button>
+      <p className="w-full text-[10px] text-text-quaternary">Upgrades need a snapshot less than 24 hours old.</p>
+      {msg && (
+        <p role="status" className={`w-full text-[10px] ${msg.ok ? "text-success" : "text-danger"}`}>
+          {msg.text}
+        </p>
+      )}
+    </form>
   );
 }
 

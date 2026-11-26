@@ -37,6 +37,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Take snapshot | Trigger an etcd snapshot via Rancher (ETCDSnapshot CRD) |
 | Restore snapshot | Restore etcd from a snapshot; version and config kept |
 | Snapshot freshness | Snapshots older than 24 hours block upgrades |
+| Snapshot schedule | Recurring etcd snapshots (cron + retention) via API, portal or `spec.snapshotSchedule` |
 | Restore config | `restoreRKEConfig: none` — configuration preserved |
 
 ## 4. Node Management

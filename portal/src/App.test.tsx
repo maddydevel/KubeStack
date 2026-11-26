@@ -21,6 +21,7 @@ const prod: Cluster = {
     restore: { allowed: true },
     removeNode: { allowed: true },
     access: { allowed: true },
+    snapshotSchedule: { allowed: true },
   },
 };
 const eks: Cluster = {
@@ -38,6 +39,7 @@ const eks: Cluster = {
     restore: { allowed: false, reason: "no" },
     removeNode: { allowed: false, reason: "no" },
     access: { allowed: false, reason: "no" },
+    snapshotSchedule: { allowed: false, reason: "no" },
   },
 };
 
@@ -56,11 +58,16 @@ beforeEach(() => {
       if (url.endsWith("/nodes")) return [{ name: "cp-0", ready: true, roles: ["etcd", "controlplane"] }];
       if (url.endsWith("/registration"))
         return { command: "curl -fL https://e/install.sh | sudo sh -s - --token {token}", token: { namespace: "c-m-1", name: "crt-token-a", key: "token" } };
+      if (url.endsWith("/snapshot-schedule")) {
+        const s = JSON.parse(String(init?.body));
+        return s.cron === "bad" ? { error: "cron must be 5 space-separated fields" } : { ...prod, snapshotSchedule: s };
+      }
       if (url.endsWith("/upgrade"))
         return { error: "pre-flight checks failed", details: ["latest etcd snapshot is 72h0m0s old (max 24h0m0s)"] };
       return { status: "deleting" };
     })();
-    const status = url.endsWith("/upgrade") ? 412 : url.endsWith("/me") && !signedIn ? 401 : 200;
+    const badSchedule = url.endsWith("/snapshot-schedule") && JSON.parse(String(init?.body)).cron === "bad";
+    const status = url.endsWith("/upgrade") ? 412 : badSchedule ? 422 : url.endsWith("/me") && !signedIn ? 401 : 200;
     return new Response(JSON.stringify(body), { status });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -238,4 +245,27 @@ test("add-cluster dialog creates at the chosen version or imports by name only",
   await user.type(screen.getByLabelText("Cluster name"), "legacy");
   await user.click(screen.getByRole("button", { name: "Import" }));
   await vi.waitFor(() => expect(posted()[1]).toEqual(["/api/v1/clusters/import", { name: "legacy" }]));
+});
+
+test("snapshot schedule is saved and server validation errors are shown", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Snapshot" }));
+  const cron = await screen.findByLabelText("Snapshot schedule (cron)");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save schedule" });
+  expect(save.disabled).toBe(true); // nothing to save while the engine default applies
+
+  await user.type(cron, "bad");
+  await user.click(save);
+  expect((await screen.findByRole("status")).textContent).toContain("cron must be 5 space-separated fields");
+
+  await user.clear(cron);
+  await user.type(cron, "0 */6 * * *");
+  await user.clear(screen.getByLabelText("Keep"));
+  await user.type(screen.getByLabelText("Keep"), "12");
+  await user.click(save);
+  expect((await screen.findByText(/^Saved:/)).textContent).toBe("Saved: 0 */6 * * *, keeping 12");
+  const call = [...fetchMock.mock.calls].reverse().find(([u]) => String(u).endsWith("/snapshot-schedule"))!;
+  expect(call[1].method).toBe("PUT");
+  expect(JSON.parse(call[1].body)).toEqual({ cron: "0 */6 * * *", retention: 12 });
 });

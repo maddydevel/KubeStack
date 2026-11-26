@@ -1,7 +1,7 @@
 // Copyright 2026 The KubeStack Authors. All rights reserved.
 // Hand-written mirror of api/openapi.yaml. The browser only ever talks to the KubeStack API.
 
-export type Operation = "upgrade" | "delete" | "register" | "snapshot" | "restore" | "removeNode" | "access";
+export type Operation = "upgrade" | "delete" | "register" | "snapshot" | "restore" | "removeNode" | "access" | "snapshotSchedule";
 
 /** Connection info for direct access with the user's own IdP token; contains no credentials. */
 export interface Access {
@@ -14,6 +14,12 @@ export interface Snapshot {
   name: string;
   createdAt: string;
   successful: boolean;
+}
+
+/** Recurring etcd snapshots; retention is snapshots kept per node. */
+export interface SnapshotSchedule {
+  cron: string;
+  retention: number;
 }
 
 export interface Node {
@@ -29,6 +35,8 @@ export interface Cluster {
   upgradeOwner: "kubestack" | "rancher" | "cloud" | "none";
   kubernetesVersion: string;
   ready: boolean;
+  /** Absent: the engine's default schedule applies. */
+  snapshotSchedule?: SnapshotSchedule;
   operations: Record<Operation, { allowed: boolean; reason?: string }>;
 }
 
@@ -91,6 +99,8 @@ export const api = {
   access: (id: string) => call<Access>("GET", `/clusters/${encodeURIComponent(id)}/access`),
   snapshots: (id: string) => call<Snapshot[]>("GET", `/clusters/${encodeURIComponent(id)}/snapshots`),
   takeSnapshot: (id: string) => call<unknown>("POST", `/clusters/${encodeURIComponent(id)}/snapshots`),
+  setSnapshotSchedule: (id: string, s: SnapshotSchedule) =>
+    call<Cluster>("PUT", `/clusters/${encodeURIComponent(id)}/snapshot-schedule`, s),
   restore: (id: string, snapshot: string) => call<unknown>("POST", `/clusters/${encodeURIComponent(id)}/restore`, { snapshot }, true),
   nodes: (id: string) => call<Node[]>("GET", `/clusters/${encodeURIComponent(id)}/nodes`),
   removeNode: (id: string, node: string) =>
