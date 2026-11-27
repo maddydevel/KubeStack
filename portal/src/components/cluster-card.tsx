@@ -346,6 +346,7 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmTyped, setConfirmTyped] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [snapErr, setSnapErr] = useState<string | null>(null);
 
   useEffect(() => {
     api.snapshots(c.id).then(setSnaps).catch(() => setSnaps([]));
@@ -360,12 +361,14 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
             disabled={pending}
             onClick={async () => {
               setPending(true);
+              setSnapErr(null);
               try {
                 await api.takeSnapshot(c.id);
                 const s = await api.snapshots(c.id);
                 setSnaps(s);
-                setPending(false);
-              } catch {
+              } catch (e) {
+                setSnapErr((e as { message?: string })?.message ?? "Snapshot failed");
+              } finally {
                 setPending(false);
               }
             }}
@@ -378,6 +381,11 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
           </button>
         </div>
       </div>
+      {snapErr && (
+        <p role="alert" className="text-[10px] text-danger mb-2">
+          {snapErr}
+        </p>
+      )}
       <ul className="max-h-40 divide-y divide-white/5 overflow-y-auto text-sm mb-2">
         {snaps.map((s) => (
           <li key={s.name} className="flex items-center justify-between gap-2 px-2 py-1.5">

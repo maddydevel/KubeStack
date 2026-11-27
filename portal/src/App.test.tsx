@@ -62,12 +62,13 @@ beforeEach(() => {
         const s = JSON.parse(String(init?.body));
         return s.cron === "bad" ? { error: "cron must be 5 space-separated fields" } : { ...prod, snapshotSchedule: s };
       }
+      if (url.endsWith("/snapshots") && init?.method === "POST") return { error: "audit trail unavailable; operation refused" };
       if (url.endsWith("/upgrade"))
         return { error: "pre-flight checks failed", details: ["latest etcd snapshot is 72h0m0s old (max 24h0m0s)"] };
       return { status: "deleting" };
     })();
     const badSchedule = url.endsWith("/snapshot-schedule") && JSON.parse(String(init?.body)).cron === "bad";
-    const status = url.endsWith("/upgrade") ? 412 : badSchedule ? 422 : url.endsWith("/me") && !signedIn ? 401 : 200;
+    const status = url.endsWith("/upgrade") ? 412 : url.endsWith("/snapshots") && init?.method === "POST" ? 503 : badSchedule ? 422 : url.endsWith("/me") && !signedIn ? 401 : 200;
     return new Response(JSON.stringify(body), { status });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -274,4 +275,12 @@ test("snapshot schedule is saved and server validation errors are shown", async 
   await vi.waitFor(() => expect(listCalls()).toBeGreaterThan(before));
   await user.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByLabelText("Snapshot schedule (cron)")).toBeNull();
+});
+
+test("a failed snapshot request is reported, not swallowed", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Snapshot" }));
+  await user.click(await screen.findByRole("button", { name: "Take snapshot" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("audit trail unavailable; operation refused");
 });
