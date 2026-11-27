@@ -272,4 +272,6 @@ test("snapshot schedule is saved and server validation errors are shown", async 
   expect(JSON.parse(call[1].body)).toEqual({ cron: "0 */6 * * *", retention: 12 });
   // The cluster list is refetched so the card reflects the saved schedule without waiting for the poll.
   await vi.waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByLabelText("Snapshot schedule (cron)")).toBeNull();
 });

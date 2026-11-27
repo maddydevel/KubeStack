@@ -355,23 +355,28 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
     <div className="mt-3 surface p-3 rounded-lg border border-white/5">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-signature">etcd snapshots</span>
-        <button
-          disabled={pending}
-          onClick={async () => {
-            setPending(true);
-            try {
-              await api.takeSnapshot(c.id);
-              const s = await api.snapshots(c.id);
-              setSnaps(s);
-              setPending(false);
-            } catch {
-              setPending(false);
-            }
-          }}
-          className="btn-brand px-3 py-1.5 text-[10px] disabled:opacity-50"
-        >
-          {pending ? "…" : "Take snapshot"}
-        </button>
+        <div className="flex gap-2">
+          <button
+            disabled={pending}
+            onClick={async () => {
+              setPending(true);
+              try {
+                await api.takeSnapshot(c.id);
+                const s = await api.snapshots(c.id);
+                setSnaps(s);
+                setPending(false);
+              } catch {
+                setPending(false);
+              }
+            }}
+            className="btn-brand px-3 py-1.5 text-[10px] disabled:opacity-50"
+          >
+            {pending ? "…" : "Take snapshot"}
+          </button>
+          <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">
+            Close
+          </button>
+        </div>
       </div>
       <ul className="max-h-40 divide-y divide-white/5 overflow-y-auto text-sm mb-2">
         {snaps.map((s) => (
