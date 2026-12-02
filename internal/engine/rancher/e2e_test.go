@@ -130,7 +130,8 @@ func TestE2E(t *testing.T) {
 		reg, err = e.Registration(ctx, name, domain.NodeRoles)
 		return err == nil, err
 	})
-	if !strings.Contains(reg.Command, "--server "+serverURL) || !strings.Contains(reg.Command, "--token "+domain.TokenPlaceholder) {
+	if !strings.Contains(reg.Command, "--server "+serverURL) || !strings.Contains(reg.Command, "--token "+domain.TokenPlaceholder) ||
+		!strings.HasSuffix(reg.Command, " --etcd --controlplane --worker") {
 		t.Errorf("node command not in the expected form: %q", reg.Command)
 	}
 	checkTokenSecret(t, e, reg.Token)
