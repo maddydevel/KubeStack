@@ -1,7 +1,7 @@
 // Copyright 2026 The KubeStack Authors. All rights reserved.
 import { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, registrationScript, type Cluster, type Access, type Operation } from "../api";
+import { api, registrationScript, ApiError, type Cluster, type Access, type Operation } from "../api";
 import { StatusIndicator } from "./status-indicator";
 
 type ClusterCardProps = { c: Cluster; versions: string[]; className?: string };
@@ -307,9 +307,15 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const provisioned = c.tier === "provisioned";
   const [roles, setRoles] = useState("etcd,controlplane,worker");
 
+  const [err, setErr] = useState<string | null>(null);
+
   useEffect(() => {
     setReg(null);
-    api.registration(c.id, provisioned ? roles : undefined).then(setReg).catch(() => setReg(null));
+    setErr(null);
+    api
+      .registration(c.id, provisioned ? roles : undefined)
+      .then(setReg)
+      .catch((e: ApiError) => setErr([e.message, ...(e.details ?? [])].join(": ")));
   }, [c.id, provisioned, roles]);
 
   const rolePicker = provisioned && (
@@ -327,7 +333,13 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
     return (
       <div className="mt-3 surface p-3 rounded-lg border border-white/5">
         {rolePicker}
-        <p className="text-[10px] text-text-tertiary">Loading registration command…</p>
+        {err ? (
+          <p role="alert" className="text-[10px] text-danger">
+            {err}
+          </p>
+        ) : (
+          <p className="text-[10px] text-text-tertiary">Loading registration command…</p>
+        )}
         <div className="flex justify-end">
           <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">Close</button>
         </div>

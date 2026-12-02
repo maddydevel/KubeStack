@@ -162,6 +162,18 @@ test("worker nodes get a worker-only join command from the server", async () => 
   expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/clusters/prod-eu/registration?roles=worker"))).toBe(true);
 });
 
+test("a registration command that is not available yet says why instead of loading forever", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  const notLinked = { error: "not ready: cluster not linked yet" };
+  fetchMock.mockImplementation(async (url: string) =>
+    url.includes("/registration") ? new Response(JSON.stringify(notLinked), { status: 409 }) : new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : [prod, eks])),
+  );
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Register" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("not ready: cluster not linked yet");
+  expect(screen.queryByText("Loading registration command…")).toBeNull();
+});
+
 test("import URL placeholder is braced so the shell does not swallow the suffix", () => {
   const s = registrationScript(
     { command: "kubectl apply -f https://r/v3/import/{token}_c-2.yaml", token: { namespace: "c-2", name: "t", key: "token" } },
