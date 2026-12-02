@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,10 +20,18 @@ import (
 )
 
 // fakeIdP is a minimal OIDC provider: discovery, JWKS and a token endpoint that checks PKCE.
-func fakeIdP(t *testing.T) *httptest.Server {
+// mint signs arbitrary claims with the IdP's key.
+// groups overrides the ID token's groups claim (default ["admins"]).
+func fakeIdP(t *testing.T, groups ...string) (srv *httptest.Server, mint func(map[string]any) string) {
+	if len(groups) == 0 {
+		groups = []string{"admins"}
+	}
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	sig, _ := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "k"}}, nil)
-	var srv *httptest.Server
+	mint = func(c map[string]any) string {
+		raw, _ := jwt.Signed(sig).Claims(c).Serialize()
+		return raw
+	}
 	codes := map[string]string{} // code -> nonce
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
@@ -49,17 +58,59 @@ func fakeIdP(t *testing.T) *httptest.Server {
 			return
 		}
 		raw, _ := jwt.Signed(sig).Claims(map[string]any{"iss": srv.URL, "aud": "portal", "sub": "u1", "email": "alice@example.com",
-			"groups": []string{"admins"}, "nonce": nonce, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}).Serialize()
+			"groups": groups, "nonce": nonce, "exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}).Serialize()
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "id_token": raw, "expires_in": 3600})
 	})
 	srv = httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv
+	return srv, mint
+}
+
+// loginCallback drives /auth/login and the IdP redirect, returning the callback request to replay.
+func loginCallback(t *testing.T, mux *http.ServeMux) *http.Request {
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/auth/login", nil))
+	res, err := http.Get(w.Header().Get("Location")) // fails: the callback host doesn't exist
+	if err == nil {
+		res.Body.Close()
+	}
+	uerr, ok := err.(*url.Error)
+	if !ok {
+		t.Fatalf("no callback redirect: %v", err)
+	}
+	cb, _ := url.Parse(uerr.URL)
+	req := httptest.NewRequest("GET", cb.RequestURI(), nil)
+	req.AddCookie(w.Result().Cookies()[0])
+	return req
+}
+
+func TestOversizedIDTokenFailsClearly(t *testing.T) {
+	many := make([]string, 200)
+	for i := range many {
+		many[i] = fmt.Sprintf("00000000-0000-0000-0000-%012d", i) // Entra-style group object IDs
+	}
+	idp, _ := fakeIdP(t, many...)
+	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	o.NewLogin("", "http://kubestack.test/auth/callback").Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, loginCallback(t, mux))
+	for _, c := range w.Result().Cookies() {
+		if c.Name == SessionCookie && c.Value != "" {
+			t.Fatalf("set a %d-byte session cookie the browser would drop", len(c.Value))
+		}
+	}
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "too large") {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
 }
 
 func TestLoginFlow(t *testing.T) {
-	idp := fakeIdP(t)
+	idp, _ := fakeIdP(t)
 	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +142,16 @@ func TestLoginFlow(t *testing.T) {
 	mux.ServeHTTP(w, bad)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("forged state: %d", w.Code)
+	}
+
+	// 2b. Right state but a different nonce (an ID token minted for another login) is refused.
+	p := strings.Split(flow.Value, ".")
+	replay := httptest.NewRequest("GET", cb.RequestURI(), nil)
+	replay.AddCookie(&http.Cookie{Name: flow.Name, Value: p[0] + ".other-nonce." + p[2]})
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, replay)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("nonce mismatch: %d", w.Code)
 	}
 
 	// 3. The real callback sets an HttpOnly session cookie.
@@ -127,5 +188,83 @@ func TestLoginFlow(t *testing.T) {
 	tampered.AddCookie(&http.Cookie{Name: SessionCookie, Value: session.Value + "x"})
 	if _, err := o.Authenticate(tampered); err == nil {
 		t.Fatal("tampered token accepted")
+	}
+
+	// 5. A valid token issued to another client (audience) is refused as a bearer token.
+	other, err := NewOIDC(context.Background(), idp.URL, "other-app", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bearer := httptest.NewRequest("GET", "/", nil)
+	bearer.Header.Set("Authorization", "Bearer "+session.Value)
+	if _, err := other.Authenticate(bearer); err == nil {
+		t.Fatal("token for a different audience accepted")
+	}
+	if _, err := o.Authenticate(bearer); err != nil {
+		t.Fatalf("bearer token: %v", err)
+	}
+
+	// 6. Logout expires the session cookie.
+	w = httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("POST", "/auth/logout", nil))
+	if c := w.Result().Cookies(); w.Code != http.StatusNoContent || len(c) != 1 || c[0].Name != SessionCookie || c[0].MaxAge >= 0 {
+		t.Fatalf("logout: %d %v", w.Code, c)
+	}
+}
+
+func TestUnverifiedEmailIsNotIdentity(t *testing.T) {
+	idp, mint := fakeIdP(t)
+	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		verified any
+		want     string
+	}{{false, "u1"}, {true, "boss@example.com"}, {nil, "boss@example.com"}} {
+		claims := map[string]any{"iss": idp.URL, "aud": "portal", "sub": "u1", "email": "boss@example.com",
+			"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()}
+		if c.verified != nil {
+			claims["email_verified"] = c.verified
+		}
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+mint(claims))
+		if u, err := o.Authenticate(r); err != nil || u.Name != c.want {
+			t.Errorf("email_verified=%v: got %q %v, want %q", c.verified, u.Name, err, c.want)
+		}
+	}
+}
+
+func TestRejectedTokens(t *testing.T) {
+	idp, mint := fakeIdP(t)
+	o, err := NewOIDC(context.Background(), idp.URL, "portal", "groups")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, foreign := fakeIdP(t) // same claims, signed by an unrelated key
+	now := time.Now()
+	ok := func() map[string]any {
+		return map[string]any{"iss": idp.URL, "aud": "portal", "sub": "u1", "exp": now.Add(time.Hour).Unix(), "iat": now.Unix()}
+	}
+	expired, wrongIss := ok(), ok()
+	expired["exp"] = now.Add(-time.Hour).Unix()
+	wrongIss["iss"] = "https://evil.example"
+	for name, tok := range map[string]string{
+		"expired":      mint(expired),
+		"wrong issuer": mint(wrongIss),
+		"foreign key":  foreign(ok()),
+		"unsigned":     "eyJhbGciOiJub25lIn0." + strings.Split(mint(ok()), ".")[1] + ".",
+		"not a jwt":    "garbage",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+tok)
+		if u, err := o.Authenticate(r); err == nil {
+			t.Errorf("%s: accepted as %q", name, u.Name)
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+mint(ok()))
+	if _, err := o.Authenticate(r); err != nil {
+		t.Fatalf("control token rejected: %v", err)
 	}
 }

@@ -22,11 +22,14 @@ type Engine interface {
 	CreateCluster(ctx context.Context, req domain.CreateRequest) (domain.Cluster, error)
 	ImportCluster(ctx context.Context, req domain.ImportRequest) (domain.Cluster, error)
 	// Registration returns ErrNotReady until the engine has issued a join token for the cluster.
-	Registration(ctx context.Context, id string) (domain.Registration, error)
+	// Registration's roles are already validated by domain.JoinRoles (nil for attached clusters).
+	Registration(ctx context.Context, id string, roles []string) (domain.Registration, error)
 	UpgradeCluster(ctx context.Context, id, kubernetesVersion string) error
 	DeleteCluster(ctx context.Context, id string) error
 	Snapshots(ctx context.Context, id string) ([]domain.Snapshot, error)
 	CreateSnapshot(ctx context.Context, id string) error
+	// SetSnapshotSchedule sets recurring etcd snapshots; the cluster reports it as SnapshotSchedule.
+	SetSnapshotSchedule(ctx context.Context, id string, s domain.SnapshotSchedule) error
 	// RestoreSnapshot restores etcd only; the cluster's configuration and version are kept.
 	RestoreSnapshot(ctx context.Context, id, snapshot string) error
 	Nodes(ctx context.Context, id string) ([]domain.Node, error)

@@ -3,6 +3,7 @@
 package upgrade
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ func TestValidateSkew(t *testing.T) {
 		{"v1.35.9+rke2r1", "v1.35.1+rke2r1", false},  // patch downgrade
 		{"v1.35.9+rke2r1", "v1.35.9+rke2r1", false},  // no-op
 		{"garbage", "v1.35.9+rke2r1", false},
+		{"v1.-1.0+rke2r1", "v1.0.0+rke2r1", false}, // negative component looks like a valid +1 minor
 	}
 	for _, c := range cases {
 		if err := ValidateSkew(c.from, c.to); (err == nil) != c.ok {
@@ -45,6 +47,16 @@ func TestCheck(t *testing.T) {
 	}
 	if f := Check(c, "v1.35.9+rke2r1", Preflight{}, now); len(f) != 2 {
 		t.Fatalf("expected no-snapshot+no-nodes failures, got %v", f)
+	}
+	future := good
+	future.LatestSnapshot = now.Add(time.Hour)
+	if f := Check(c, "v1.35.9+rke2r1", future, now); len(f) != 1 {
+		t.Fatalf("future-dated snapshot must not count as fresh, got %v", f)
+	}
+	skewed := good
+	skewed.LatestSnapshot = now.Add(time.Minute)
+	if f := Check(c, "v1.35.9+rke2r1", skewed, now); len(f) != 0 {
+		t.Fatalf("small clock skew must be tolerated, got %v", f)
 	}
 	hosted := c
 	hosted.Tier, hosted.UpgradeOwner = domain.TierHosted, domain.OwnerCloud
@@ -74,5 +86,26 @@ func TestPreflightFrom(t *testing.T) {
 	)
 	if !p.LatestSnapshot.Equal(now.Add(-time.Hour)) || p.ReadyNodes != 1 || p.TotalNodes != 2 {
 		t.Errorf("failed snapshots must be ignored and nodes counted: %+v", p)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	// The catalog is generated, so derive expectations from it: every target is a valid next step.
+	cat := Versions()
+	first := cat[0]
+	got := Targets(first)
+	if len(got) == 0 || slices.Contains(got, first) {
+		t.Fatalf("targets from %s: %v", first, got)
+	}
+	for _, v := range got {
+		if err := ValidateSkew(first, v); err != nil {
+			t.Errorf("target %s: %v", v, err)
+		}
+	}
+	if got := Targets(cat[len(cat)-1]); len(got) != 0 {
+		t.Errorf("newest version has targets %v", got)
+	}
+	if got := Targets("garbage"); got == nil || len(got) != 0 {
+		t.Errorf("unparseable version: %#v", got)
 	}
 }

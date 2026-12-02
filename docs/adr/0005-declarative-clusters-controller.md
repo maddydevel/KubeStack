@@ -5,7 +5,7 @@
 ## Decision
 - `KubeStackCluster` (`kubestack.dev/v1alpha1`, cluster-scoped, short name `ksc`). The resource name is the cluster ID.
   Spec: `tier` (`provisioned` | `attached`, immutable), `kubernetesVersion` (provisioned, required by CEL),
-  `deletionPolicy` (`Retain` default | `Delete`). Status: tier, upgradeOwner, version, ready, `Synced` condition.
+  `snapshotSchedule` (optional `{cron, retention}`, provisioned), `deletionPolicy` (`Retain` default | `Delete`). Status: tier, upgradeOwner, version, ready, `Synced` condition.
   Engine-neutral strings; nothing engine-specific in the type.
 - `kubestack-controller` (same image, own Deployment and ServiceAccount, leader election) reconciles each resource
   through `engine.Engine` only:
@@ -13,6 +13,7 @@
   - already in the engine with the same name and tier → adopted (no create);
   - `spec.kubernetesVersion` differs → `Cluster.Allowed(upgrade)` then the same `upgrade.Check` pre-flight as the API
     (capability, upgradeOwner, skew, snapshot, node health). Failures are reported in `Synced`, retried every minute.
+  - `spec.snapshotSchedule` set and different from the engine's → `Cluster.Allowed(snapshotSchedule)`, then applied.
   - Every engine write goes through `audit.Run`, shared with the API; if the attempt record can't be written the
     operation is refused. Audit actor: `system:kubestack-controller`.
 - Destructive delete (rule 17): deleting the resource only releases the cluster unless `deletionPolicy: Delete` was set

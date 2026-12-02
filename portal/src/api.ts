@@ -1,7 +1,7 @@
 // Copyright 2026 The KubeStack Authors. All rights reserved.
 // Hand-written mirror of api/openapi.yaml. The browser only ever talks to the KubeStack API.
 
-export type Operation = "upgrade" | "delete" | "register" | "snapshot" | "restore" | "removeNode" | "access";
+export type Operation = "upgrade" | "delete" | "register" | "snapshot" | "restore" | "removeNode" | "access" | "snapshotSchedule";
 
 /** Connection info for direct access with the user's own IdP token; contains no credentials. */
 export interface Access {
@@ -14,6 +14,12 @@ export interface Snapshot {
   name: string;
   createdAt: string;
   successful: boolean;
+}
+
+/** Recurring etcd snapshots; retention is snapshots kept per node. */
+export interface SnapshotSchedule {
+  cron: string;
+  retention: number;
 }
 
 export interface Node {
@@ -29,7 +35,11 @@ export interface Cluster {
   upgradeOwner: "kubestack" | "rancher" | "cloud" | "none";
   kubernetesVersion: string;
   ready: boolean;
+  /** Absent: the engine's default schedule applies. */
+  snapshotSchedule?: SnapshotSchedule;
   operations: Record<Operation, { allowed: boolean; reason?: string }>;
+  /** Catalog versions the server's skew rules allow next; empty when upgrade is not permitted. */
+  upgradeTargets: string[];
 }
 
 export interface AuditRecord {
@@ -63,7 +73,11 @@ async function call<T>(method: string, path: string, body?: unknown, idempotent 
   // Required by the server for cookie-authenticated mutations (CSRF protection).
   const headers: Record<string, string> = { "X-KubeStack-Request": "1" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (idempotent) headers["Idempotency-Key"] = crypto.randomUUID();
+  // getRandomValues, not randomUUID: the latter is missing on plain-HTTP (non-localhost) origins.
+  if (idempotent)
+    headers["Idempotency-Key"] = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
   const res = await fetch(`/api/v1${path}`, {
     method,
     headers,
@@ -80,13 +94,17 @@ export const api = {
   logout: () => fetch("/auth/logout", { method: "POST", credentials: "same-origin" }),
   clusters: () => call<Cluster[]>("GET", "/clusters"),
   versions: () => call<string[]>("GET", "/versions"),
-  audit: () => call<AuditRecord[]>("GET", "/audit?limit=50"),
+  audit: (cluster = "") => call<AuditRecord[]>("GET", `/audit?limit=100${cluster ? `&cluster=${encodeURIComponent(cluster)}` : ""}`),
   create: (name: string, kubernetesVersion: string) => call<Cluster>("POST", "/clusters", { name, kubernetesVersion }),
   importCluster: (name: string) => call<Cluster>("POST", "/clusters/import", { name }),
-  registration: (id: string) => call<Registration>("GET", `/clusters/${encodeURIComponent(id)}/registration`),
+  // roles: provisioned clusters only, e.g. "worker"; the server adds the engine's role flags. Default: every role.
+  registration: (id: string, roles?: string) =>
+    call<Registration>("GET", `/clusters/${encodeURIComponent(id)}/registration${roles ? `?roles=${encodeURIComponent(roles)}` : ""}`),
   access: (id: string) => call<Access>("GET", `/clusters/${encodeURIComponent(id)}/access`),
   snapshots: (id: string) => call<Snapshot[]>("GET", `/clusters/${encodeURIComponent(id)}/snapshots`),
   takeSnapshot: (id: string) => call<unknown>("POST", `/clusters/${encodeURIComponent(id)}/snapshots`),
+  setSnapshotSchedule: (id: string, s: SnapshotSchedule) =>
+    call<Cluster>("PUT", `/clusters/${encodeURIComponent(id)}/snapshot-schedule`, s),
   restore: (id: string, snapshot: string) => call<unknown>("POST", `/clusters/${encodeURIComponent(id)}/restore`, { snapshot }, true),
   nodes: (id: string) => call<Node[]>("GET", `/clusters/${encodeURIComponent(id)}/nodes`),
   removeNode: (id: string, node: string) =>
@@ -121,8 +139,8 @@ current-context: ${name}
 }
 
 /** Shell snippet: the operator reads the token with their own kubectl credentials; KubeStack never sees it. */
-export function registrationScript(r: Registration, provisioned: boolean): string {
+export function registrationScript(r: Registration): string {
   const read = `TOKEN=$(kubectl -n ${r.token.namespace} get secret ${r.token.name} -o jsonpath='{.data.${r.token.key}}' | base64 -d)`;
-  const cmd = r.command.split("{token}").join("${TOKEN}") + (provisioned ? " --etcd --controlplane --worker" : "");
+  const cmd = r.command.split("{token}").join("${TOKEN}");
   return `${read}\n${cmd}`;
 }

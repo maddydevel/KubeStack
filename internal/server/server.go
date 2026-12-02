@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"kubestack.dev/kubestack/internal/audit"
@@ -64,6 +65,7 @@ func (s *Server) Routes(portalDir string) http.Handler {
 	mux.Handle("GET /api/v1/clusters/{id}/registration", s.wrap(true, false, s.registration))
 	mux.Handle("GET /api/v1/clusters/{id}/snapshots", s.wrap(false, false, s.listSnapshots))
 	mux.Handle("POST /api/v1/clusters/{id}/snapshots", s.wrap(true, false, s.createSnapshot))
+	mux.Handle("PUT /api/v1/clusters/{id}/snapshot-schedule", s.wrap(true, false, s.setSnapshotSchedule))
 	mux.Handle("POST /api/v1/clusters/{id}/restore", s.wrap(true, true, s.restoreSnapshot))
 	mux.Handle("GET /api/v1/clusters/{id}/nodes", s.wrap(false, false, s.listNodes))
 	mux.Handle("DELETE /api/v1/clusters/{id}/nodes/{node}", s.wrap(true, true, s.removeNode))
@@ -110,8 +112,8 @@ func (s *Server) wrap(mutating, idempotent bool, h handler) http.Handler {
 			return
 		}
 		key := r.Header.Get("Idempotency-Key")
-		if key == "" {
-			write(w, http.StatusBadRequest, []byte(`{"error":"Idempotency-Key header is required for destructive operations"}`))
+		if key == "" || len(key) > 255 { // stored as a primary key; huge values fail the index, not the request
+			write(w, http.StatusBadRequest, []byte(`{"error":"an Idempotency-Key header of 1-255 characters is required for destructive operations"}`))
 			return
 		}
 		scoped := u.Name + "|" + r.Method + "|" + r.URL.Path + "|" + key
@@ -143,6 +145,8 @@ func (s *Server) wrap(mutating, idempotent bool, h handler) http.Handler {
 type clusterView struct {
 	domain.Cluster
 	Operations map[domain.Operation]permission `json:"operations"`
+	// UpgradeTargets are the catalog versions the skew rules allow next; the full pre-flight still runs on upgrade.
+	UpgradeTargets []string `json:"upgradeTargets"`
 }
 
 type permission struct {
@@ -151,7 +155,10 @@ type permission struct {
 }
 
 func view(c domain.Cluster) clusterView {
-	v := clusterView{Cluster: c, Operations: map[domain.Operation]permission{}}
+	v := clusterView{Cluster: c, Operations: map[domain.Operation]permission{}, UpgradeTargets: []string{}}
+	if ok, _ := c.Allowed(domain.OpUpgrade); ok {
+		v.UpgradeTargets = upgrade.Targets(c.KubernetesVersion)
+	}
 	for _, op := range domain.Operations {
 		ok, why := c.Allowed(op)
 		v.Operations[op] = permission{ok, why}
@@ -203,7 +210,7 @@ func (s *Server) listAudit(r *http.Request, _ auth.User) reply {
 	if err != nil || limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	recs, err := s.Store.ListAudit(r.Context(), limit)
+	recs, err := s.Store.ListAudit(r.Context(), r.URL.Query().Get("cluster"), limit)
 	if err != nil {
 		slog.Error("list audit", "err", err)
 		return fail(http.StatusServiceUnavailable, "store unavailable")
@@ -330,7 +337,15 @@ func (s *Server) registration(r *http.Request, _ auth.User) reply {
 	if ok, why := c.Allowed(domain.OpRegister); !ok {
 		return fail(http.StatusConflict, "registration not permitted", why)
 	}
-	reg, err := s.Engine.Registration(ctx, id)
+	var asked []string
+	if q := r.URL.Query().Get("roles"); q != "" {
+		asked = strings.Split(q, ",")
+	}
+	roles, err := domain.JoinRoles(c.Tier, asked)
+	if err != nil {
+		return fail(http.StatusUnprocessableEntity, err.Error())
+	}
+	reg, err := s.Engine.Registration(ctx, id, roles)
 	if err != nil {
 		return engineErr(err)
 	}
@@ -368,6 +383,28 @@ func (s *Server) createSnapshot(r *http.Request, u auth.User) reply {
 		return s.lifecycleErr(err)
 	}
 	return reply{http.StatusAccepted, map[string]string{"status": "snapshot requested"}}
+}
+
+func (s *Server) setSnapshotSchedule(r *http.Request, u auth.User) reply {
+	var req domain.SnapshotSchedule
+	if err := decode(r, &req); err != nil {
+		return fail(http.StatusBadRequest, "invalid JSON body")
+	}
+	if err := req.Validate(); err != nil {
+		return fail(http.StatusUnprocessableEntity, err.Error())
+	}
+	c, rep := s.gate(r, domain.OpSchedule)
+	if rep != nil {
+		return *rep
+	}
+	after := c
+	after.SnapshotSchedule = &req
+	if err := s.lifecycle(r.Context(), u, "snapshot-schedule", c.ID, c.SnapshotSchedule, req, func() error {
+		return s.Engine.SetSnapshotSchedule(r.Context(), c.ID, req)
+	}); err != nil {
+		return s.lifecycleErr(err)
+	}
+	return reply{http.StatusOK, view(after)}
 }
 
 func (s *Server) restoreSnapshot(r *http.Request, u auth.User) reply {

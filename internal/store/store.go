@@ -26,7 +26,8 @@ type Result struct {
 
 type Store interface {
 	AddAudit(ctx context.Context, r audit.Record) error
-	ListAudit(ctx context.Context, limit int) ([]audit.Record, error)
+	// ListAudit returns records newest first; clusterID "" means every cluster.
+	ListAudit(ctx context.Context, clusterID string, limit int) ([]audit.Record, error)
 	// ClaimIdempotency atomically claims key. It returns nil if newly claimed, else the prior result.
 	ClaimIdempotency(ctx context.Context, key string) (*Result, error)
 	CompleteIdempotency(ctx context.Context, key string, r Result) error
@@ -50,10 +51,10 @@ func (m *Memory) AddAudit(_ context.Context, r audit.Record) error {
 	return nil
 }
 
-func (m *Memory) ListAudit(_ context.Context, limit int) ([]audit.Record, error) {
+func (m *Memory) ListAudit(_ context.Context, clusterID string, limit int) ([]audit.Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := slices.Clone(m.recs)
+	out := slices.DeleteFunc(slices.Clone(m.recs), func(r audit.Record) bool { return clusterID != "" && r.ClusterID != clusterID })
 	slices.Reverse(out)
 	return out[:min(limit, len(out))], nil
 }
@@ -108,9 +109,9 @@ func nullJSON(b []byte) any {
 	return string(b)
 }
 
-func (p *Postgres) ListAudit(ctx context.Context, limit int) ([]audit.Record, error) {
+func (p *Postgres) ListAudit(ctx context.Context, clusterID string, limit int) ([]audit.Record, error) {
 	rows, err := p.db.Query(ctx, `SELECT id, time, actor, action, cluster_id, coalesce(before::text,''), coalesce(after::text,''), result, error
-		FROM audit_records ORDER BY id DESC LIMIT $1`, limit)
+		FROM audit_records WHERE $2 = '' OR cluster_id = $2 ORDER BY id DESC LIMIT $1`, limit, clusterID)
 	if err != nil {
 		return nil, err
 	}

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "./api";
 import Layout from "./components/layout";
 import Dashboard from "./components/dashboard";
-import RegisterDialog from "./components/register-dialog";
+import RegisterDialog, { type AddMode } from "./components/register-dialog";
 import { ThemeProvider } from "./components/theme-context";
 
 function ErrorBox({ error }: { error: unknown }) {
@@ -30,15 +30,18 @@ export default function App() {
   const qc = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters, enabled: !!me.data });
   const versions = useQuery({ queryKey: ["versions"], queryFn: api.versions, staleTime: Infinity, enabled: !!me.data });
-  const audit = useQuery({ queryKey: ["audit"], queryFn: api.audit, enabled: !!me.data });
+  const [auditCluster, setAuditCluster] = useState("");
+  const audit = useQuery({ queryKey: ["audit", auditCluster], queryFn: () => api.audit(auditCluster), enabled: !!me.data });
 
   const [active, setActive] = useState<string>("clusters");
   const [registerOpen, setRegisterOpen] = useState(false);
   const [regName, setRegName] = useState("");
   const [regVersion, setRegVersion] = useState("");
+  const [regMode, setRegMode] = useState<AddMode>("create");
   const regDone = useMutation({
     mutationFn: () => {
-      const v = versions.data?.at(-1);
+      if (regMode === "import") return api.importCluster(regName);
+      const v = regVersion || versions.data?.at(-1); // the select shows the newest until one is picked
       if (!v) throw new Error("No versions available");
       return api.create(regName, v);
     },
@@ -74,14 +77,17 @@ export default function App() {
           <Dashboard
             me={me.data}
             clusters={clusters.data ?? []}
-            versions={versions.data ?? []}
             audit={audit.data ?? []}
+            auditCluster={auditCluster}
+            setAuditCluster={setAuditCluster}
             active={active}
             onCreateCluster={() => setRegisterOpen(true)}
           />
           {registerOpen && (
             <RegisterDialog
               open={registerOpen}
+              mode={regMode}
+              setMode={setRegMode}
               onClose={() => setRegisterOpen(false)}
               versions={versions.data ?? []}
               name={regName}

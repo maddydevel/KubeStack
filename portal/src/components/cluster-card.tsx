@@ -1,9 +1,10 @@
 // Copyright 2026 The KubeStack Authors. All rights reserved.
 import { useState, useEffect } from "react";
-import { api, registrationScript, type Cluster, type Access, type Operation } from "../api";
+import { useQueryClient } from "@tanstack/react-query";
+import { api, registrationScript, ApiError, type Cluster, type Access, type Operation } from "../api";
 import { StatusIndicator } from "./status-indicator";
 
-type ClusterCardProps = { c: Cluster; versions: string[]; className?: string };
+type ClusterCardProps = { c: Cluster; className?: string };
 
 const OP_LABELS: Record<Operation, string> = {
   upgrade: "Upgrade",
@@ -13,11 +14,13 @@ const OP_LABELS: Record<Operation, string> = {
   restore: "Restore",
   removeNode: "Remove node",
   access: "Access",
+  snapshotSchedule: "Snapshot schedule",
 };
 
-export default function ClusterCard({ c, versions, className }: ClusterCardProps) {
+export default function ClusterCard({ c, className }: ClusterCardProps) {
   const [open, setOpen] = useState<Operation | null>(null);
   const tier = c.tier === "provisioned" ? "provisioned" : c.tier === "hosted" ? "hosted" : "attached";
+  const canUpgrade = c.operations.upgrade?.allowed && c.upgradeTargets.length > 0;
 
   return (
     <article className={`surface surface-hover group p-4 ${className ?? ""}`}>
@@ -91,14 +94,14 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
             <span aria-hidden="true">↗</span> Connect
           </button>
         )}
-        {c.operations.upgrade && versions.length > 0 && (
+        {c.operations.upgrade && (
           <button
-            disabled={!c.operations.upgrade.allowed}
-            title={c.operations.upgrade.reason}
+            disabled={!canUpgrade}
+            title={c.operations.upgrade.reason ?? (canUpgrade ? undefined : "Already at the newest version in the release catalog")}
             aria-label="Upgrade"
             onClick={() => setOpen("upgrade")}
             className={`rounded px-3 py-1.5 text-xs flex items-center gap-1.5 transition-colors ${
-              c.operations.upgrade.allowed ? "btn-brand" : "text-text-quaternary opacity-50"
+              canUpgrade ? "btn-brand" : "text-text-quaternary opacity-50"
             }`}
           >
             <span aria-hidden="true">↟</span> Upgrade
@@ -135,7 +138,7 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
           </button>
         )}
         {open === "upgrade" && (
-          <UpgradeInline c={c} versions={versions} onClose={() => setOpen(null)} />
+          <UpgradeInline c={c} onClose={() => setOpen(null)} />
         )}
         {open === "register" && (
           <RegisterInline c={c} onClose={() => setOpen(null)} />
@@ -164,8 +167,8 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
   );
 }
 
-function UpgradeInline({ c, versions, onClose }: { c: Cluster; versions: string[]; onClose: () => void }) {
-  const [target, setTarget] = useState(versions.find((v) => v > c.kubernetesVersion) ?? versions.at(-1)!);
+function UpgradeInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
+  const [target, setTarget] = useState(c.upgradeTargets[0]);
   const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,7 +182,7 @@ function UpgradeInline({ c, versions, onClose }: { c: Cluster; versions: string[
           onChange={(e) => setTarget(e.target.value)}
           className="rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
         >
-          {versions.map((v) => (
+          {c.upgradeTargets.map((v) => (
             <option key={v} value={v}>
               {v}
             </option>
@@ -302,14 +305,42 @@ function AccessInline({ c }: { c: Cluster }) {
 function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const [reg, setReg] = useState<{ command: string; token: { namespace: string; name: string; key: string } } | null>(null);
 
+  const provisioned = c.tier === "provisioned";
+  const [roles, setRoles] = useState("etcd,controlplane,worker");
+
+  const [err, setErr] = useState<string | null>(null);
+
   useEffect(() => {
-    api.registration(c.id).then(setReg).catch(() => setReg(null));
-  }, [c.id]);
+    setReg(null);
+    setErr(null);
+    api
+      .registration(c.id, provisioned ? roles : undefined)
+      .then(setReg)
+      .catch((e: ApiError) => setErr([e.message, ...(e.details ?? [])].join(": ")));
+  }, [c.id, provisioned, roles]);
+
+  const rolePicker = provisioned && (
+    <label className="flex items-center gap-2 text-[10px] text-text-tertiary mb-2">
+      Node role
+      <select value={roles} onChange={(e) => setRoles(e.target.value)} className="rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary">
+        <option value="etcd,controlplane,worker">All roles (single node or small cluster)</option>
+        <option value="etcd,controlplane">Control plane + etcd</option>
+        <option value="worker">Worker</option>
+      </select>
+    </label>
+  );
 
   if (!reg) {
     return (
       <div className="mt-3 surface p-3 rounded-lg border border-white/5">
-        <p className="text-[10px] text-text-tertiary">Loading registration command…</p>
+        {rolePicker}
+        {err ? (
+          <p role="alert" className="text-[10px] text-danger">
+            {err}
+          </p>
+        ) : (
+          <p className="text-[10px] text-text-tertiary">Loading registration command…</p>
+        )}
         <div className="flex justify-end">
           <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">Close</button>
         </div>
@@ -317,7 +348,7 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
     );
   }
 
-  const script = registrationScript(reg, c.tier === "provisioned");
+  const script = registrationScript(reg);
 
   return (
     <div className="mt-3 surface p-3 rounded-lg border border-white/5">
@@ -325,6 +356,7 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         <span className="text-xs font-signature">Registration command</span>
         <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">Close</button>
       </div>
+      {rolePicker}
       <p className="text-[10px] text-text-tertiary mb-2">
         Run on each node. The first line reads the join token from the cluster's Secret with your own kubectl credentials.
       </p>
@@ -344,6 +376,7 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [confirmTyped, setConfirmTyped] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [snapErr, setSnapErr] = useState<string | null>(null);
 
   useEffect(() => {
     api.snapshots(c.id).then(setSnaps).catch(() => setSnaps([]));
@@ -353,24 +386,36 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
     <div className="mt-3 surface p-3 rounded-lg border border-white/5">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-signature">etcd snapshots</span>
-        <button
-          disabled={pending}
-          onClick={async () => {
-            setPending(true);
-            try {
-              await api.takeSnapshot(c.id);
-              const s = await api.snapshots(c.id);
-              setSnaps(s);
-              setPending(false);
-            } catch {
-              setPending(false);
-            }
-          }}
-          className="btn-brand px-3 py-1.5 text-[10px] disabled:opacity-50"
-        >
-          {pending ? "…" : "Take snapshot"}
-        </button>
+        <div className="flex gap-2">
+          <button
+            disabled={pending}
+            onClick={async () => {
+              setPending(true);
+              setSnapErr(null);
+              try {
+                await api.takeSnapshot(c.id);
+                const s = await api.snapshots(c.id);
+                setSnaps(s);
+              } catch (e) {
+                setSnapErr((e as { message?: string })?.message ?? "Snapshot failed");
+              } finally {
+                setPending(false);
+              }
+            }}
+            className="btn-brand px-3 py-1.5 text-[10px] disabled:opacity-50"
+          >
+            {pending ? "…" : "Take snapshot"}
+          </button>
+          <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">
+            Close
+          </button>
+        </div>
       </div>
+      {snapErr && (
+        <p role="alert" className="text-[10px] text-danger mb-2">
+          {snapErr}
+        </p>
+      )}
       <ul className="max-h-40 divide-y divide-white/5 overflow-y-auto text-sm mb-2">
         {snaps.map((s) => (
           <li key={s.name} className="flex items-center justify-between gap-2 px-2 py-1.5">
@@ -392,6 +437,7 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         ))}
         {snaps.length === 0 && <li className="px-2 py-2 text-[10px] text-text-quaternary">No snapshots yet.</li>}
       </ul>
+      {c.operations.snapshotSchedule?.allowed && <ScheduleForm c={c} />}
       {selected && (
         <div className="mt-2 surface p-2 rounded border border-white/5">
           <p className="text-[10px] text-text-tertiary mb-1">
@@ -427,6 +473,65 @@ function SnapshotInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         </div>
       )}
     </div>
+  );
+}
+
+function ScheduleForm({ c }: { c: Cluster }) {
+  const [cron, setCron] = useState(c.snapshotSchedule?.cron ?? "");
+  const [retention, setRetention] = useState(String(c.snapshotSchedule?.retention ?? 5));
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const qc = useQueryClient();
+
+  return (
+    <form
+      className="mb-2 flex flex-wrap items-end gap-2 border-t border-white/5 pt-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setPending(true);
+        try {
+          const saved = await api.setSnapshotSchedule(c.id, { cron: cron.trim(), retention: Number(retention) });
+          setMsg({ ok: true, text: `Saved: ${saved.snapshotSchedule?.cron}, keeping ${saved.snapshotSchedule?.retention}` });
+          // Reopening the panel must show the new schedule, not the last poll's.
+          qc.invalidateQueries({ queryKey: ["clusters"] });
+          qc.invalidateQueries({ queryKey: ["audit"] });
+        } catch (err) {
+          setMsg({ ok: false, text: (err as { message?: string })?.message ?? "Saving the schedule failed" });
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      <label className="flex flex-col text-[10px] text-text-tertiary">
+        Snapshot schedule (cron)
+        <input
+          value={cron}
+          onChange={(e) => setCron(e.target.value)}
+          placeholder={c.snapshotSchedule ? undefined : "engine default"}
+          className="w-36 rounded bg-white/5 px-2 py-1 font-mono text-xs border border-white/5 text-text-secondary"
+        />
+      </label>
+      <label className="flex flex-col text-[10px] text-text-tertiary">
+        Keep
+        <input
+          type="number"
+          min={1}
+          max={1000}
+          value={retention}
+          onChange={(e) => setRetention(e.target.value)}
+          className="w-16 rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
+        />
+      </label>
+      <button type="submit" disabled={pending || cron.trim() === ""} className="btn-ghost px-2 py-1 text-[10px] disabled:opacity-50">
+        Save schedule
+      </button>
+      <p className="w-full text-[10px] text-text-quaternary">Upgrades need a snapshot less than 24 hours old.</p>
+      {msg && (
+        <p role="status" className={`w-full text-[10px] ${msg.ok ? "text-success" : "text-danger"}`}>
+          {msg.text}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -477,7 +582,7 @@ function NodesInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
             onChange={(e) => setConfirmTyped(e.target.value)}
             className="w-full rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
             placeholder={selected}
-            aria-label="Cluster name confirmation"
+            aria-label="Node name confirmation"
           />
           {err && <p className="text-[10px] text-danger mt-1">{err}</p>}
           <div className="flex justify-end gap-2 mt-2">

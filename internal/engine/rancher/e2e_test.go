@@ -127,10 +127,11 @@ func TestE2E(t *testing.T) {
 	// Node registration: command with placeholder, token in a Secret we only reference.
 	var reg domain.Registration
 	eventually(t, 2*time.Minute, "registration command", func() (bool, error) {
-		reg, err = e.Registration(ctx, name)
+		reg, err = e.Registration(ctx, name, domain.NodeRoles)
 		return err == nil, err
 	})
-	if !strings.Contains(reg.Command, "--server "+serverURL) || !strings.Contains(reg.Command, "--token "+domain.TokenPlaceholder) {
+	if !strings.Contains(reg.Command, "--server "+serverURL) || !strings.Contains(reg.Command, "--token "+domain.TokenPlaceholder) ||
+		!strings.HasSuffix(reg.Command, " --etcd --controlplane --worker") {
 		t.Errorf("node command not in the expected form: %q", reg.Command)
 	}
 	checkTokenSecret(t, e, reg.Token)
@@ -179,6 +180,15 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("etcdSnapshotRestore rejected: %v", err)
 	}
 
+	// The CRD schema must keep (not prune) the schedule fields, and the webhook must accept them.
+	want := domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}
+	if err := e.SetSnapshotSchedule(ctx, name, want); err != nil {
+		t.Fatalf("snapshot schedule rejected: %v", err)
+	}
+	if got, err := e.GetCluster(ctx, name); err != nil || got.SnapshotSchedule == nil || *got.SnapshotSchedule != want {
+		t.Fatalf("snapshot schedule not stored: %+v %v", got.SnapshotSchedule, err)
+	}
+
 	if err := e.UpgradeCluster(ctx, name, version); err != nil {
 		t.Fatalf("upgrade patch rejected: %v", err)
 	}
@@ -198,7 +208,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("setting %s: %v", versionMgmtSetting, err)
 	}
 	eventually(t, 2*time.Minute, "import command", func() (bool, error) {
-		reg, err = e.Registration(ctx, imp)
+		reg, err = e.Registration(ctx, imp, nil)
 		return err == nil, err
 	})
 	if !strings.HasPrefix(reg.Command, "kubectl apply -f "+serverURL+"/v3/import/"+domain.TokenPlaceholder+"_") {

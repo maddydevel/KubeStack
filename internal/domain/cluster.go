@@ -6,6 +6,7 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -35,10 +36,11 @@ const (
 	OpSnapshot Operation = "snapshot" // take an etcd snapshot
 	OpRestore  Operation = "restore"  // restore etcd from a snapshot (destructive)
 	OpRemove   Operation = "removeNode"
-	OpAccess   Operation = "access" // direct API access with the user's own identity
+	OpAccess   Operation = "access"           // direct API access with the user's own identity
+	OpSchedule Operation = "snapshotSchedule" // set recurring etcd snapshots
 )
 
-var Operations = []Operation{OpUpgrade, OpDelete, OpRegister, OpSnapshot, OpRestore, OpRemove, OpAccess}
+var Operations = []Operation{OpUpgrade, OpDelete, OpRegister, OpSnapshot, OpRestore, OpRemove, OpAccess, OpSchedule}
 
 type Cluster struct {
 	ID                string       `json:"id"`
@@ -47,6 +49,32 @@ type Cluster struct {
 	UpgradeOwner      UpgradeOwner `json:"upgradeOwner"`
 	KubernetesVersion string       `json:"kubernetesVersion"`
 	Ready             bool         `json:"ready"`
+	// SnapshotSchedule is nil when the engine's default applies.
+	SnapshotSchedule *SnapshotSchedule `json:"snapshotSchedule,omitempty"`
+}
+
+type SnapshotSchedule struct {
+	Cron      string `json:"cron"`
+	Retention int    `json:"retention"` // snapshots kept per node
+}
+
+var cronField = regexp.MustCompile(`^[0-9*/,-]+$`)
+
+// Validate checks the shape only; the engine is the authority on cron semantics.
+func (s SnapshotSchedule) Validate() error {
+	f := strings.Fields(s.Cron)
+	if len(f) != 5 || strings.Join(f, " ") != s.Cron {
+		return fmt.Errorf("cron must be 5 space-separated fields (minute hour day month weekday), e.g. \"0 */6 * * *\"")
+	}
+	for _, x := range f {
+		if !cronField.MatchString(x) {
+			return fmt.Errorf("cron field %q may only contain digits and * / , -", x)
+		}
+	}
+	if s.Retention < 1 || s.Retention > 1000 {
+		return fmt.Errorf("retention must be between 1 and 1000 snapshots")
+	}
+	return nil
 }
 
 // Allowed is the single capability gate: the API enforces it and the UI shows its reason.
@@ -73,7 +101,7 @@ func (c Cluster) Allowed(op Operation) (bool, string) {
 		return false, fmt.Sprintf("%s clusters do not support %s from KubeStack", c.Tier, op)
 	}
 	switch op {
-	case OpDelete, OpSnapshot, OpRestore, OpRemove, OpAccess:
+	case OpDelete, OpSnapshot, OpRestore, OpRemove, OpAccess, OpSchedule:
 		return true, ""
 	case OpUpgrade:
 		switch c.UpgradeOwner {
@@ -145,6 +173,42 @@ func (r ImportRequest) Validate() error { return validName(r.Name) }
 // TokenPlaceholder appears literally in Registration.Command where the join token goes.
 const TokenPlaceholder = "{token}"
 
+// NodeRoles in canonical order. A provisioned cluster's first node needs etcd and controlplane.
+var NodeRoles = []string{"etcd", "controlplane", "worker"}
+
+// JoinRoles validates the roles a new node joins a cluster with, in canonical order. Empty means
+// every role on a provisioned cluster; an attached cluster's nodes are not joined through us.
+func JoinRoles(tier Tier, roles []string) ([]string, error) {
+	if tier != TierProvisioned {
+		if len(roles) > 0 {
+			return nil, fmt.Errorf("node roles apply only to provisioned clusters")
+		}
+		return nil, nil
+	}
+	if len(roles) == 0 {
+		return append([]string(nil), NodeRoles...), nil // callers must not alias the package var
+	}
+	var out []string
+	for _, r := range NodeRoles {
+		n := 0
+		for _, x := range roles {
+			if x == r {
+				n++
+			}
+		}
+		if n > 1 {
+			return nil, fmt.Errorf("node role %q given twice", r)
+		}
+		if n == 1 {
+			out = append(out, r)
+		}
+	}
+	if len(out) != len(roles) {
+		return nil, fmt.Errorf("node roles must be among %s", strings.Join(NodeRoles, ", "))
+	}
+	return out, nil
+}
+
 // Registration tells an operator how to join nodes (provisioned) or connect an existing cluster
 // (attached). The token itself never passes through KubeStack (rule 15): it stays in the referenced
 // Kubernetes Secret, which the operator reads with their own credentials.
@@ -171,24 +235,36 @@ type Node struct {
 	Roles []string `json:"roles"` // etcd, controlplane, worker
 }
 
-// RemovalBlocked refuses removing a node that would leave the cluster without etcd or a control plane.
+// RemovalBlocked refuses removing a node that would leave the cluster without a ready control
+// plane or without etcd quorum. Only Ready nodes count as surviving members: removing a healthy
+// etcd member while another is down can drop the remainder below quorum.
 func RemovalBlocked(nodes []Node, name string) string {
 	var target *Node
-	count := map[string]int{}
+	members, ready := map[string]int{}, map[string]int{} // per role, excluding the target
 	for i, n := range nodes {
 		if n.Name == name {
 			target = &nodes[i]
+			continue
 		}
 		for _, r := range n.Roles {
-			count[r]++
+			members[r]++
+			if n.Ready {
+				ready[r]++
+			}
 		}
 	}
 	if target == nil {
 		return "node not found in this cluster"
 	}
 	for _, r := range target.Roles {
-		if (r == "etcd" || r == "controlplane") && count[r] == 1 {
-			return "refusing to remove the last " + r + " node"
+		if r != "etcd" && r != "controlplane" {
+			continue
+		}
+		if ready[r] == 0 {
+			return "refusing to remove the last ready " + r + " node"
+		}
+		if r == "etcd" && ready[r] <= members[r]/2 {
+			return fmt.Sprintf("removing would leave etcd without quorum (%d of %d remaining members ready)", ready[r], members[r])
 		}
 	}
 	return ""

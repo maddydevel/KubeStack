@@ -37,7 +37,7 @@ pg_dump $DATABASE_URL > kubestack-audit-$(date +%F).sql
 
 ### etcd snapshots
 
-KubeStack can trigger etcd snapshots through `POST /api/v1/clusters/{id}/snapshots`. Schedule this via your own automation. Snapshots are stored by Rancher (`ETCDSnapshot` CRDs), not KubeStack.
+KubeStack can trigger etcd snapshots through `POST /api/v1/clusters/{id}/snapshots`, and set a recurring schedule with `PUT /api/v1/clusters/{id}/snapshot-schedule` (`{"cron": "0 */6 * * *", "retention": 12}`) or `spec.snapshotSchedule` on a `KubeStackCluster`. Schedule at least daily: upgrades need a snapshot under 24 hours old. Snapshots are stored by Rancher (`ETCDSnapshot` CRDs), not KubeStack.
 
 ## Restore procedures
 

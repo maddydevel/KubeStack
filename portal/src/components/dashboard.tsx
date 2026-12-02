@@ -6,13 +6,15 @@ import EmptyState from "./empty-state";
 type DashboardProps = {
   me: Me;
   clusters: Cluster[];
-  versions: string[];
   audit: Array<{ id: number; time: string; actor: string; action: string; clusterId: string; result: string; error?: string }>;
+  /** "" = every cluster. */
+  auditCluster: string;
+  setAuditCluster: (id: string) => void;
   active: string;
   onCreateCluster: () => void;
 };
 
-export default function Dashboard({ me, clusters, versions, audit, active, onCreateCluster }: DashboardProps) {
+export default function Dashboard({ me, clusters, audit, auditCluster, setAuditCluster, active, onCreateCluster }: DashboardProps) {
   const readyCount = clusters.filter((c) => c.ready).length;
   const notReadyCount = clusters.length - readyCount;
   const snapshotCount = clusters.reduce((sum, c) => sum + (c.operations.snapshot?.allowed ? 1 : 0), 0);
@@ -22,8 +24,24 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
       <div className="space-y-8">
         <h1 className="text-xl font-signature text-text-primary">Audit trail</h1>
         <p className="text-xs text-text-tertiary mt-0.5">
-          Lifecycle operations and their outcomes across all clusters.
+          Lifecycle operations and their outcomes, newest first.
         </p>
+        <label className="flex items-center gap-2 text-xs text-text-tertiary">
+          Cluster
+          <select
+            value={auditCluster}
+            onChange={(e) => setAuditCluster(e.target.value)}
+            className="rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
+          >
+            <option value="">All clusters</option>
+            {/* Deleted clusters keep their history: offer the current filter even when it is gone. */}
+            {[...new Set([...clusters.map((c) => c.id), ...(auditCluster ? [auditCluster] : [])])].map((id) => (
+              <option key={id} value={id}>
+                {id}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="surface">
           <table className="w-full text-left text-sm border-collapse">
             <thead>
@@ -36,10 +54,10 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
               </tr>
             </thead>
             <tbody>
-              {audit.slice(0, 50).map((r) => (
+              {audit.map((r) => (
                 <tr key={r.id} className="border-t border-white/5 animate-fade-in" style={{ animationDelay: "0.2s" }}>
                   <td className="px-3 py-2 text-text-quaternary font-mono text-[10px]">
-                    {new Date(r.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    {new Date(r.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                   </td>
                   <td className="px-3 py-2 text-text-secondary">{r.actor}</td>
                   <td className="px-3 py-2 text-text-secondary">{r.action}</td>
@@ -100,7 +118,7 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
         <div>
           <h1 className="text-xl font-signature text-text-primary">Clusters</h1>
           <p className="text-xs text-text-tertiary mt-0.5">
-            Manage RKE2 and attached clusters through the headless Rancher engine.
+            Manage RKE2 and attached clusters through the lifecycle engine.
           </p>
         </div>
         <button
@@ -166,6 +184,7 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
                 action={
                   <button
                     disabled={!me.admin}
+                    onClick={onCreateCluster}
                     className="btn-brand px-4 py-2 text-sm disabled:opacity-50"
                   >
                     Create cluster
@@ -175,7 +194,7 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
             </div>
           ) : (
             clusters.map((c) => (
-              <ClusterCard key={c.id} c={c} versions={versions} className="card-lift" />
+              <ClusterCard key={c.id} c={c} className="card-lift" />
             ))
           )}
         </div>
@@ -201,7 +220,7 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
               {audit.slice(0, 10).map((r) => (
                 <tr key={r.id} className="border-t border-white/5 animate-fade-in" style={{ animationDelay: "0.2s" }}>
                   <td className="px-3 py-2 text-text-quaternary font-mono text-[10px]">
-                    {new Date(r.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                    {new Date(r.time).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                   </td>
                   <td className="px-3 py-2 text-text-secondary">{r.actor}</td>
                   <td className="px-3 py-2 text-text-secondary">{r.action}</td>

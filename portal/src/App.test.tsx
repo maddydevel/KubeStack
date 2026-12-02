@@ -12,6 +12,7 @@ const prod: Cluster = {
   tier: "provisioned",
   upgradeOwner: "rancher",
   kubernetesVersion: "v1.34.12+rke2r1",
+  upgradeTargets: ["v1.35.9+rke2r1"],
   ready: true,
   operations: {
     upgrade: { allowed: true },
@@ -21,6 +22,7 @@ const prod: Cluster = {
     restore: { allowed: true },
     removeNode: { allowed: true },
     access: { allowed: true },
+    snapshotSchedule: { allowed: true },
   },
 };
 const eks: Cluster = {
@@ -29,6 +31,7 @@ const eks: Cluster = {
   tier: "hosted",
   upgradeOwner: "cloud",
   kubernetesVersion: "v1.33.4-eks",
+  upgradeTargets: [],
   ready: true,
   operations: {
     upgrade: { allowed: false, reason: "hosted clusters do not support upgrade from KubeStack" },
@@ -38,6 +41,7 @@ const eks: Cluster = {
     restore: { allowed: false, reason: "no" },
     removeNode: { allowed: false, reason: "no" },
     access: { allowed: false, reason: "no" },
+    snapshotSchedule: { allowed: false, reason: "no" },
   },
 };
 
@@ -54,13 +58,22 @@ beforeEach(() => {
       if (url.endsWith("/snapshots") && (!init?.method || init.method === "GET"))
         return [{ name: "prod-eu-etcd-1", createdAt: "2026-11-18T10:00:00Z", successful: true }];
       if (url.endsWith("/nodes")) return [{ name: "cp-0", ready: true, roles: ["etcd", "controlplane"] }];
-      if (url.endsWith("/registration"))
-        return { command: "curl -fL https://e/install.sh | sudo sh -s - --token {token}", token: { namespace: "c-m-1", name: "crt-token-a", key: "token" } };
+      if (url.includes("/registration")) {
+        const roles = new URL(url, "http://x").searchParams.get("roles");
+        const flags = roles ? roles.split(",").map((r) => ` --${r}`).join("") : "";
+        return { command: `curl -fL https://e/install.sh | sudo sh -s - --token {token}${flags}`, token: { namespace: "c-m-1", name: "crt-token-a", key: "token" } };
+      }
+      if (url.endsWith("/snapshot-schedule")) {
+        const s = JSON.parse(String(init?.body));
+        return s.cron === "bad" ? { error: "cron must be 5 space-separated fields" } : { ...prod, snapshotSchedule: s };
+      }
+      if (url.endsWith("/snapshots") && init?.method === "POST") return { error: "audit trail unavailable; operation refused" };
       if (url.endsWith("/upgrade"))
         return { error: "pre-flight checks failed", details: ["latest etcd snapshot is 72h0m0s old (max 24h0m0s)"] };
       return { status: "deleting" };
     })();
-    const status = url.endsWith("/upgrade") ? 412 : url.endsWith("/me") && !signedIn ? 401 : 200;
+    const badSchedule = url.endsWith("/snapshot-schedule") && JSON.parse(String(init?.body)).cron === "bad";
+    const status = url.endsWith("/upgrade") ? 412 : url.endsWith("/snapshots") && init?.method === "POST" ? 503 : badSchedule ? 422 : url.endsWith("/me") && !signedIn ? 401 : 200;
     return new Response(JSON.stringify(body), { status });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -90,6 +103,8 @@ test("operations a tier does not support are disabled with the server's reason",
 });
 
 test("delete requires typing the cluster name and sends an idempotency key", async () => {
+  // Plain-HTTP origins (the documented service URL) have no crypto.randomUUID.
+  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
   const user = userEvent.setup();
   renderApp();
   await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Delete" }));
@@ -101,18 +116,30 @@ test("delete requires typing the cluster name and sends an idempotency key", asy
   await user.click(confirm);
   const call = fetchMock.mock.calls.find(([, i]) => i?.method === "DELETE")!;
   expect(call[0]).toBe("/api/v1/clusters/prod-eu");
-  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/[0-9a-f-]{36}/);
+  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
 });
 
 test("upgrade needs explicit confirmation and shows pre-flight failures", async () => {
   const user = userEvent.setup();
   renderApp();
   await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Upgrade" }));
+  // Only the server's skew-valid targets are offered, never the whole catalog.
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["v1.35.9+rke2r1"]);
   const start = screen.getByRole("button", { name: "Start upgrade" });
   expect((start as HTMLButtonElement).disabled).toBe(true);
   await user.click(screen.getByRole("checkbox"));
   await user.click(start);
   expect(await screen.findByText(/latest etcd snapshot is 72h/)).toBeTruthy();
+});
+
+test("upgrade is disabled with a reason when no newer catalog version exists", async () => {
+  fetchMock.mockImplementation(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : url.endsWith("/clusters") ? [{ ...prod, upgradeTargets: [] }] : [])),
+  );
+  renderApp();
+  const button = within(await cardFor("prod-eu")).getByRole("button", { name: "Upgrade" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  expect(button.title).toBe("Already at the newest version in the release catalog");
 });
 
 test("signed-out users get a sign-in link and no cluster data is requested", async () => {
@@ -139,10 +166,31 @@ test("registration shows a script that reads the token via kubectl, never the to
   expect(script).not.toContain("{token}");
 });
 
+test("worker nodes get a worker-only join command from the server", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Register" }));
+  await screen.findByLabelText("Registration command");
+  await user.selectOptions(screen.getByLabelText("Node role"), "worker");
+  await vi.waitFor(() => expect(screen.getByLabelText("Registration command").textContent).toMatch(/--token \$\{TOKEN\} --worker$/));
+  expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/clusters/prod-eu/registration?roles=worker"))).toBe(true);
+});
+
+test("a registration command that is not available yet says why instead of loading forever", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  const notLinked = { error: "not ready: cluster not linked yet" };
+  fetchMock.mockImplementation(async (url: string) =>
+    url.includes("/registration") ? new Response(JSON.stringify(notLinked), { status: 409 }) : new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : [prod, eks])),
+  );
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Register" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("not ready: cluster not linked yet");
+  expect(screen.queryByText("Loading registration command…")).toBeNull();
+});
+
 test("import URL placeholder is braced so the shell does not swallow the suffix", () => {
   const s = registrationScript(
     { command: "kubectl apply -f https://r/v3/import/{token}_c-2.yaml", token: { namespace: "c-2", name: "t", key: "token" } },
-    false,
   );
   expect(s.split("\n")[1]).toBe("kubectl apply -f https://r/v3/import/${TOKEN}_c-2.yaml");
 });
@@ -158,18 +206,19 @@ test("restore needs the cluster name typed and sends an idempotency key", async 
   await user.click(confirm);
   const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/restore"))!;
   expect(JSON.parse(call[1].body)).toEqual({ snapshot: "prod-eu-etcd-1" });
-  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/[0-9a-f-]{36}/);
+  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
 });
 
-test("node removal needs the node name typed", async () => {
+test("node removal needs the node name typed and sends an idempotency key", async () => {
   const user = userEvent.setup();
   renderApp();
   await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Nodes" }));
   await user.click(await screen.findByRole("button", { name: "Remove cp-0" }));
-  await user.type(screen.getByLabelText("Cluster name confirmation"), "cp-0");
+  await user.type(screen.getByLabelText("Node name confirmation"), "cp-0");
   await user.click(screen.getByRole("button", { name: "Remove node" }));
   const call = fetchMock.mock.calls.find(([, i]) => i?.method === "DELETE")!;
   expect(call[0]).toBe("/api/v1/clusters/prod-eu/nodes/cp-0");
+  expect((call[1].headers as Record<string, string>)["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
 });
 
 test("connect builds a credential-free kubeconfig that logs in via the user's IdP", () => {
@@ -200,4 +249,90 @@ test("kubeconfig omits the CA when the cluster has none (system trust store)", (
   expect(k).not.toContain("certificate-authority-data");
   expect(k).toContain("server: https://10.0.0.1:6443");
   expect(k).toContain("--oidc-client-id=cli");
+});
+
+test("sidebar navigation switches between clusters, audit trail and settings", async () => {
+  renderApp();
+  await cardFor("prod-eu");
+  const nav = (label: string) => userEvent.click(screen.getAllByRole("button", { name: label })[0]);
+  await nav("Audit trail");
+  expect(await screen.findAllByRole("heading", { name: "Audit trail" })).not.toHaveLength(0);
+  expect(screen.getAllByRole("button", { name: "Audit trail" })[0].getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByText("prod-eu", { selector: "h3" })).toBeNull();
+  expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/audit"))).toBe(true);
+  await nav("Settings");
+  expect(await screen.findAllByRole("heading", { name: "Settings" })).not.toHaveLength(0);
+  await nav("Clusters");
+  expect(await cardFor("prod-eu")).toBeTruthy();
+});
+
+test("audit trail can be narrowed to one cluster and shows the date", async () => {
+  const rec = { id: 1, time: "2026-11-18T10:00:00Z", actor: "alice@example.com", action: "upgrade", clusterId: "prod-eu", result: "success" };
+  fetchMock.mockImplementation(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : url.endsWith("/clusters") ? [prod, eks] : url.includes("/audit") ? [rec] : [])),
+  );
+  const user = userEvent.setup();
+  renderApp();
+  await cardFor("prod-eu");
+  await user.click(screen.getAllByRole("button", { name: "Audit trail" })[0]);
+  await user.selectOptions(await screen.findByLabelText("Cluster"), "prod-eu");
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/audit?limit=100&cluster=prod-eu"))).toBe(true));
+  expect(screen.getByText(/2026/)).toBeTruthy();
+});
+
+test("add-cluster dialog creates at the chosen version or imports by name only", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  const posted = () => fetchMock.mock.calls.filter(([, i]) => i?.method === "POST").map(([u, i]) => [u, JSON.parse(String(i.body))]);
+  await screen.findByText("prod-eu", { selector: "h3" });
+
+  await user.click(screen.getAllByRole("button", { name: "Create cluster" })[0]);
+  await user.type(screen.getByLabelText("Cluster name"), "edge-1");
+  await user.selectOptions(screen.getByLabelText("Kubernetes version"), "v1.34.12+rke2r1");
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await vi.waitFor(() => expect(posted()).toEqual([["/api/v1/clusters", { name: "edge-1", kubernetesVersion: "v1.34.12+rke2r1" }]]));
+
+  await user.click(screen.getAllByRole("button", { name: "Create cluster" })[0]);
+  await user.click(screen.getByLabelText("Import existing"));
+  expect(screen.queryByLabelText("Kubernetes version")).toBeNull(); // an attached cluster keeps its own version
+  await user.type(screen.getByLabelText("Cluster name"), "legacy");
+  await user.click(screen.getByRole("button", { name: "Import" }));
+  await vi.waitFor(() => expect(posted()[1]).toEqual(["/api/v1/clusters/import", { name: "legacy" }]));
+});
+
+test("snapshot schedule is saved and server validation errors are shown", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Snapshot" }));
+  const cron = await screen.findByLabelText("Snapshot schedule (cron)");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save schedule" });
+  expect(save.disabled).toBe(true); // nothing to save while the engine default applies
+
+  await user.type(cron, "bad");
+  await user.click(save);
+  expect((await screen.findByRole("status")).textContent).toContain("cron must be 5 space-separated fields");
+
+  await user.clear(cron);
+  await user.type(cron, "0 */6 * * *");
+  await user.clear(screen.getByLabelText("Keep"));
+  await user.type(screen.getByLabelText("Keep"), "12");
+  const listCalls = () => fetchMock.mock.calls.filter(([u, i]) => String(u).endsWith("/clusters") && i?.method === "GET").length;
+  const before = listCalls();
+  await user.click(save);
+  expect((await screen.findByText(/^Saved:/)).textContent).toBe("Saved: 0 */6 * * *, keeping 12");
+  const call = [...fetchMock.mock.calls].reverse().find(([u]) => String(u).endsWith("/snapshot-schedule"))!;
+  expect(call[1].method).toBe("PUT");
+  expect(JSON.parse(call[1].body)).toEqual({ cron: "0 */6 * * *", retention: 12 });
+  // The cluster list is refetched so the card reflects the saved schedule without waiting for the poll.
+  await vi.waitFor(() => expect(listCalls()).toBeGreaterThan(before));
+  await user.click(screen.getByRole("button", { name: "Close" }));
+  expect(screen.queryByLabelText("Snapshot schedule (cron)")).toBeNull();
+});
+
+test("a failed snapshot request is reported, not swallowed", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Snapshot" }));
+  await user.click(await screen.findByRole("button", { name: "Take snapshot" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("audit trail unavailable; operation refused");
 });

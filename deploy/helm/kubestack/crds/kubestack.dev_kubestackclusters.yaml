@@ -66,6 +66,23 @@ spec:
                 description: Desired Kubernetes version (provisioned only). Changing
                   it upgrades the cluster after pre-flight checks.
                 type: string
+              snapshotSchedule:
+                description: Recurring etcd snapshots (provisioned only). Unset leaves
+                  the engine's current schedule.
+                properties:
+                  cron:
+                    description: Five-field cron expression, e.g. "0 */6 * * *".
+                    minLength: 9
+                    type: string
+                  retention:
+                    description: Snapshots kept per node.
+                    maximum: 1000
+                    minimum: 1
+                    type: integer
+                required:
+                - cron
+                - retention
+                type: object
               tier:
                 description: 'provisioned: KubeStack creates an RKE2 cluster. attached:
                   an existing cluster is connected.'

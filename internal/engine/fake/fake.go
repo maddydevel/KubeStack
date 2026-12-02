@@ -102,12 +102,15 @@ func (e *Engine) ImportCluster(_ context.Context, r domain.ImportRequest) (domai
 	return c.Cluster, nil
 }
 
-func (e *Engine) Registration(_ context.Context, id string) (domain.Registration, error) {
+func (e *Engine) Registration(_ context.Context, id string, roles []string) (domain.Registration, error) {
 	c, err := e.GetCluster(context.Background(), id)
 	if err != nil {
 		return domain.Registration{}, err
 	}
 	cmd := "curl -fL https://engine.example/install.sh | sudo sh -s - --token " + domain.TokenPlaceholder
+	for _, r := range roles {
+		cmd += " --" + r
+	}
 	if c.Tier == domain.TierAttached {
 		cmd = "kubectl apply -f https://engine.example/import/" + domain.TokenPlaceholder + "_" + id + ".yaml"
 	}
@@ -161,6 +164,17 @@ func (e *Engine) CreateSnapshot(_ context.Context, id string) error {
 		return err
 	}
 	c.Snapshots = append(c.Snapshots, domain.Snapshot{Name: fmt.Sprintf("%s-etcd-%d", id, len(c.Snapshots)+1), CreatedAt: time.Now(), Successful: true})
+	return nil
+}
+
+func (e *Engine) SetSnapshotSchedule(_ context.Context, id string, s domain.SnapshotSchedule) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	c, err := e.get(id)
+	if err != nil {
+		return err
+	}
+	c.SnapshotSchedule = &s // a fresh pointer: clusters handed out earlier keep their own value
 	return nil
 }
 

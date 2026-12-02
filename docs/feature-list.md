@@ -37,6 +37,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Take snapshot | Trigger an etcd snapshot via Rancher (ETCDSnapshot CRD) |
 | Restore snapshot | Restore etcd from a snapshot; version and config kept |
 | Snapshot freshness | Snapshots older than 24 hours block upgrades |
+| Snapshot schedule | Recurring etcd snapshots (cron + retention) via API, portal or `spec.snapshotSchedule` |
 | Restore config | `restoreRKEConfig: none` — configuration preserved |
 
 ## 4. Node Management
@@ -65,6 +66,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Feature | Description |
 |---------|-------------|
 | Registration command | Returns `{command, token: {namespace, name, key}}` with `{token}` placeholder |
+| Node roles | `?roles=worker` (or `etcd,controlplane`, default all) adds worker or control-plane nodes; provisioned only |
 | Token never logged | Placeholder never inlined; adapter fails closed if token leaks |
 | No Secret access | KubeStack service account has no permission to read token Secrets |
 | Operator reads token | Portal shows a script whose first line reads the token with the operator's kubectl |
@@ -94,7 +96,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Memory store | In-memory store for dev/tests (lost on restart) |
 | Idempotency keys | Destructive calls require `Idempotency-Key`; replays return stored result |
 | Claim/complete pattern | Atomic claim prevents duplicate execution |
-| Audit list endpoint | `GET /api/v1/audit` (limit up to 500) |
+| Audit list endpoint | `GET /api/v1/audit` (limit up to 500; `?cluster=<id>` for one cluster's history, indexed) |
 
 ## 9. Engine Architecture (Headless Rancher)
 
@@ -144,7 +146,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Confirmation dialogs | Type cluster name to confirm destructive operations |
 | Registration command | Copyable shell script (token read by operator's kubectl) |
 | Access command | Copyable kubelogin command |
-| Audit table | Recent activity with time, actor, action, cluster, result |
+| Audit table | Recent activity with date and time, actor, action, cluster, result; filter by cluster |
 | Responsive | Grid layout (1/2/3 columns by breakpoint) |
 | Dark mode | Linear-inspired design system (indigo-violet accent) |
 | Air-gapped | No CDN fonts; system fonts only |

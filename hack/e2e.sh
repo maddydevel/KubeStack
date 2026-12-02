@@ -2,7 +2,7 @@
 # Copyright 2026 The KubeStack Authors. All rights reserved.
 #
 # Runs the engine e2e test inside a disposable community Rancher container, against its embedded
-# local cluster, with no network access needed inside the container: system charts are the bundled
+# local cluster, with no internet access inside the container (enforced): system charts are the bundled
 # ones and the images Rancher needs are preloaded from hack/e2e-images/<version>.txt.
 # Usage: hack/e2e.sh v2.15.3 [--up]
 #   --up: leave Rancher running for development (make dev-up), kubeconfig in bin/rancher-dev.kubeconfig.
@@ -28,10 +28,18 @@ K3S=kubestack-e2e-k3s NET=kubestack-e2e
 docker rm -f "$NAME" "$K3S" >/dev/null 2>&1 || true
 docker network rm "$NET" >/dev/null 2>&1 || true
 [[ -n $UP ]] || trap 'docker rm -f "$NAME" "$K3S" >/dev/null 2>&1 || true; docker network rm "$NET" >/dev/null 2>&1 || true' EXIT
-NETARGS=()
+NETARGS=() ENTRY=() CMD=()
 if [[ -n ${E2E_IMPORT_K3S:-} ]]; then
   docker network create "$NET" >/dev/null
   NETARGS=(--network "$NET")
+elif [[ -z $UP ]]; then
+  # Enforce the air gap (rule 13); online, Rancher also refreshes its release metadata. An internal
+  # network has no way out, but embedded k3s refuses to start without a default route, so add one
+  # via the bridge gateway, which drops forwarded traffic.
+  docker network create --internal "$NET" >/dev/null
+  GW=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "$NET")
+  NETARGS=(--network "$NET")
+  ENTRY=(--entrypoint sh) CMD=(-c "ip route add default via $GW && exec entrypoint.sh")
 fi
 # Privileged is required by the single-container Rancher install (embedded k3s). Test use only.
 # AGGREGATION_REGISTRATION_TIMEOUT: slow first boot otherwise trips Rancher's extension-API registration
@@ -44,7 +52,7 @@ start_rancher() {
   docker run -d --name "$NAME" --privileged "${PORTS[@]}" "${NETARGS[@]}" \
     -e CATTLE_BOOTSTRAP_PASSWORD=kubestack-e2e -e CATTLE_SYSTEM_CATALOG=bundled -e AGGREGATION_REGISTRATION_TIMEOUT=10m \
     -v "$PWD/bin/e2e-images-$RANCHER.tar:/var/lib/rancher/k3s/agent/images/kubestack-e2e.tar:ro" \
-    "rancher/rancher:$RANCHER" >/dev/null
+    "${ENTRY[@]}" "rancher/rancher:$RANCHER" "${CMD[@]}" >/dev/null
   echo "waiting for Rancher $RANCHER CRDs and webhook..."
   for _ in $(seq 120); do
     if [[ $(docker inspect -f '{{.State.Running}}' "$NAME") != true ]]; then
@@ -79,6 +87,10 @@ if [[ -n $UP ]]; then
   chmod 600 bin/rancher-dev.kubeconfig
   echo "Rancher $RANCHER is up. KUBECONFIG=bin/rancher-dev.kubeconfig; make run-dev-rancher; make dev-down to remove."
   exit 0
+fi
+
+if [[ -n ${GW:-} ]] && docker exec "$NAME" curl -sS -m5 -o /dev/null https://releases.rancher.com 2>/dev/null; then
+  echo "air gap not enforced: the Rancher container reached the internet"; exit 1
 fi
 
 TESTENV=(-e KUBECONFIG=/etc/rancher/k3s/k3s.yaml)

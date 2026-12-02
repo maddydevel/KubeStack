@@ -34,9 +34,15 @@ paths:
     parameters: [{$ref: "#/components/parameters/id"}]
     get:
       summary: How to join nodes (provisioned) or connect the agent (attached). Contains no secret (admin group)
+      parameters:
+        - name: roles
+          in: query
+          description: "Provisioned only: comma-separated roles the new node joins with (etcd, controlplane, worker); default all. Use \"worker\" to add worker nodes."
+          schema: {type: string, example: worker}
       responses:
         "200": {description: registration, content: {application/json: {schema: {$ref: "#/components/schemas/Registration"}}}}
         "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
   /api/v1/clusters/{id}/access:
     parameters: [{$ref: "#/components/parameters/id"}]
     get:
@@ -48,6 +54,12 @@ paths:
     parameters: [{$ref: "#/components/parameters/id"}]
     get: {summary: etcd snapshots, responses: {"200": {description: snapshots, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/Snapshot"}}}}}}}
     post: {summary: Take an etcd snapshot now (admin group, provisioned tier), responses: {"202": {description: requested}, "409": {$ref: "#/components/responses/Error"}}}
+  /api/v1/clusters/{id}/snapshot-schedule:
+    parameters: [{$ref: "#/components/parameters/id"}]
+    put:
+      summary: Set recurring etcd snapshots (admin group, provisioned tier); upgrades need a snapshot under 24h old
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/SnapshotSchedule"}}}}
+      responses: {"200": {description: updated cluster, content: {application/json: {schema: {$ref: "#/components/schemas/Cluster"}}}}, "409": {$ref: "#/components/responses/Error"}, "422": {$ref: "#/components/responses/Error"}}
   /api/v1/clusters/{id}/restore:
     parameters: [{$ref: "#/components/parameters/id"}]
     post:
@@ -84,7 +96,7 @@ paths:
   /api/v1/audit:
     get:
       summary: Audit trail, newest first
-      parameters: [{name: limit, in: query, schema: {type: integer, maximum: 500}}]
+      parameters: [{name: limit, in: query, schema: {type: integer, maximum: 500}}, {name: cluster, in: query, description: only this cluster's records, schema: {type: string}}]
       responses: {"200": {description: records, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/AuditRecord"}}}}}}
 components:
   securitySchemes:
@@ -108,13 +120,19 @@ components:
         upgradeOwner: {$ref: "#/components/schemas/UpgradeOwner"}
         kubernetesVersion: {type: string}
         ready: {type: boolean}
-        operations: {type: object, properties: {upgrade: {$ref: "#/components/schemas/Permission"}, delete: {$ref: "#/components/schemas/Permission"}, register: {$ref: "#/components/schemas/Permission"}, snapshot: {$ref: "#/components/schemas/Permission"}, restore: {$ref: "#/components/schemas/Permission"}, removeNode: {$ref: "#/components/schemas/Permission"}, access: {$ref: "#/components/schemas/Permission"}}}
+        snapshotSchedule: {$ref: "#/components/schemas/SnapshotSchedule", description: absent = the engine's default schedule}
+        upgradeTargets: {type: array, items: {type: string}, description: "catalog versions the skew rules allow next (empty when upgrade is not permitted); pre-flight still runs on upgrade"}
+        operations: {type: object, properties: {snapshotSchedule: {$ref: "#/components/schemas/Permission"}, upgrade: {$ref: "#/components/schemas/Permission"}, delete: {$ref: "#/components/schemas/Permission"}, register: {$ref: "#/components/schemas/Permission"}, snapshot: {$ref: "#/components/schemas/Permission"}, restore: {$ref: "#/components/schemas/Permission"}, removeNode: {$ref: "#/components/schemas/Permission"}, access: {$ref: "#/components/schemas/Permission"}}}
     Access:
       type: object
       properties:
         servers: {type: array, items: {type: string}}
         certificateAuthorityData: {type: string, description: base64 PEM; may be empty}
         oidc: {type: object, properties: {issuerURL: {type: string}, clientID: {type: string}}}
+    SnapshotSchedule:
+      type: object
+      required: [cron, retention]
+      properties: {cron: {type: string, description: "5-field cron, e.g. \"0 */6 * * *\"", example: "0 */6 * * *"}, retention: {type: integer, minimum: 1, maximum: 1000, description: snapshots kept per node}}
     Snapshot: {type: object, properties: {name: {type: string}, createdAt: {type: string, format: date-time}, successful: {type: boolean}}}
     Node: {type: object, properties: {name: {type: string}, ready: {type: boolean}, roles: {type: array, items: {type: string, enum: [etcd, controlplane, worker]}}}}
     Registration:

@@ -20,11 +20,24 @@ type KubeStackClusterSpec struct {
 	// Desired Kubernetes version (provisioned only). Changing it upgrades the cluster after pre-flight checks.
 	// +optional
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+	// Recurring etcd snapshots (provisioned only). Unset leaves the engine's current schedule.
+	// +optional
+	SnapshotSchedule *SnapshotSchedule `json:"snapshotSchedule,omitempty"`
 	// What deleting this resource does to the cluster. Delete must be set explicitly.
 	// +kubebuilder:validation:Enum=Retain;Delete
 	// +kubebuilder:default=Retain
 	// +optional
 	DeletionPolicy string `json:"deletionPolicy,omitempty"`
+}
+
+type SnapshotSchedule struct {
+	// Five-field cron expression, e.g. "0 */6 * * *".
+	// +kubebuilder:validation:MinLength=9
+	Cron string `json:"cron"`
+	// Snapshots kept per node.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=1000
+	Retention int `json:"retention"`
 }
 
 type KubeStackClusterStatus struct {

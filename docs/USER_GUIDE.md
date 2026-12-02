@@ -29,10 +29,20 @@ The dashboard lists all clusters KubeStack knows about. For each cluster you see
 
 The cluster is provisioned through Rancher (RKE2 with Traefik ingress). It shows `Ready: false` until Rancher reports it ready; refresh the page.
 
+## Add nodes
+
+1. Click **Register** on a `provisioned` cluster and pick the **Node role**:
+   - **All roles** for a single-node or small cluster,
+   - **Control plane + etcd** for dedicated servers (use 3 for etcd quorum),
+   - **Worker** to add workload capacity.
+2. Run the script on each new node. Its first line reads the join token with your own `kubectl`; KubeStack never sees it.
+
+The first node of a new cluster must have the control plane and etcd roles.
+
 ## Upgrade a cluster
 
 1. Click **Upgrade** on a `provisioned` cluster managed by Rancher (`upgradeOwner: rancher`).
-2. Choose a target version one minor at a time.
+2. Choose a target version. Only versions the skew rules allow are offered (newer, at most one minor ahead, in the release catalog).
 3. Pre-flight checks run automatically: recent etcd snapshot (< 24h old), all nodes ready, version in catalog.
 4. If any check fails, the upgrade is refused with a reason. Fix the issue and retry.
 
@@ -49,6 +59,8 @@ Clusters managed by the cloud provider (`upgradeOwner: cloud`) cannot be upgrade
 1. Click **Take snapshot** on a `provisioned` cluster.
 2. The etcd snapshot is stored by Rancher.
 3. Snapshots older than 24 hours block upgrades; take a fresh one before upgrading.
+
+To snapshot automatically, set **Snapshot schedule** (a 5-field cron such as `0 */6 * * *`) and **Keep** (snapshots kept per node) in the same panel, then **Save schedule**. A schedule that runs at least daily keeps the cluster upgradable.
 
 ## Restore from a snapshot
 

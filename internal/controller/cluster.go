@@ -100,6 +100,9 @@ func (r *ClusterReconciler) converge(ctx context.Context, obj *v1alpha1.KubeStac
 	if string(c.Tier) != obj.Spec.Tier {
 		return fmt.Errorf("cluster %q exists with tier %q, not %q", c.ID, c.Tier, obj.Spec.Tier)
 	}
+	if err := r.convergeSchedule(ctx, obj, c); err != nil {
+		return err
+	}
 	target := obj.Spec.KubernetesVersion
 	if target == "" || target == c.KubernetesVersion {
 		return nil
@@ -127,6 +130,31 @@ func (r *ClusterReconciler) converge(ctx context.Context, obj *v1alpha1.KubeStac
 		return err
 	}
 	*c = after
+	return nil
+}
+
+// convergeSchedule applies spec.snapshotSchedule when it differs from the engine's.
+func (r *ClusterReconciler) convergeSchedule(ctx context.Context, obj *v1alpha1.KubeStackCluster, c *domain.Cluster) error {
+	want := obj.Spec.SnapshotSchedule
+	if want == nil {
+		return nil
+	}
+	s := domain.SnapshotSchedule{Cron: want.Cron, Retention: want.Retention}
+	if c.SnapshotSchedule != nil && *c.SnapshotSchedule == s {
+		return nil
+	}
+	if err := s.Validate(); err != nil {
+		return fmt.Errorf("snapshotSchedule: %w", err)
+	}
+	if ok, why := c.Allowed(domain.OpSchedule); !ok {
+		return errors.New("snapshot schedule not permitted: " + why)
+	}
+	if err := audit.Run(ctx, r.Audit, actor, "snapshot-schedule", c.ID, c.SnapshotSchedule, s, func() error {
+		return r.Engine.SetSnapshotSchedule(ctx, c.ID, s)
+	}); err != nil {
+		return err
+	}
+	c.SnapshotSchedule = &s
 	return nil
 }
 

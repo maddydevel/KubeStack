@@ -96,6 +96,11 @@ func toDomain(p, mgmt *unstructured.Unstructured, versionMgmtDefault bool) domai
 	// spec.rkeConfig present => RKE2/K3s cluster provisioned by the engine, which owns the version.
 	if _, ok, _ := unstructured.NestedMap(p.Object, "spec", "rkeConfig"); ok {
 		c.Tier, c.UpgradeOwner = domain.TierProvisioned, domain.OwnerRancher
+		cron, _, _ := unstructured.NestedString(p.Object, "spec", "rkeConfig", "etcd", "snapshotScheduleCron")
+		keep, _, _ := unstructured.NestedInt64(p.Object, "spec", "rkeConfig", "etcd", "snapshotRetention")
+		if cron != "" {
+			c.SnapshotSchedule = &domain.SnapshotSchedule{Cron: cron, Retention: int(keep)}
+		}
 		return c
 	}
 	if mgmt == nil {
@@ -267,7 +272,7 @@ func (e *Engine) ImportCluster(ctx context.Context, r domain.ImportRequest) (dom
 // carry a "{token}" placeholder and the token lives in the Secret named by status.tokenSecretName
 // (key "token") in the management cluster's namespace — see Rancher v2.15.3
 // pkg/controllers/dashboard/clusterregistrationtoken/{status,token_secret}.go. status.token is never read.
-func (e *Engine) Registration(ctx context.Context, id string) (domain.Registration, error) {
+func (e *Engine) Registration(ctx context.Context, id string, roles []string) (domain.Registration, error) {
 	p, err := e.prov().Get(ctx, id, metav1.GetOptions{})
 	if err != nil {
 		return domain.Registration{}, mapErr(err)
@@ -293,6 +298,13 @@ func (e *Engine) Registration(ctx context.Context, id string) (domain.Registrati
 		if !strings.Contains(cmd, domain.TokenPlaceholder) {
 			// An engine that inlines the token would leak it through our API (rule 15).
 			return domain.Registration{}, fmt.Errorf("registration command embeds a token; refusing to return it")
+		}
+		if field == "nodeCommand" {
+			// Role flags of the system-agent install script, as in the custom-cluster registration command the
+			// Rancher UI builds; all three verified by hack/acceptance.sh.
+			for _, r := range roles {
+				cmd += " --" + r
+			}
 		}
 		return domain.Registration{Command: cmd, Token: domain.SecretRef{Namespace: mid, Name: secret, Key: "token"}}, nil
 	}
@@ -367,6 +379,15 @@ func (e *Engine) bumpGeneration(ctx context.Context, id, field string, extra map
 
 func (e *Engine) CreateSnapshot(ctx context.Context, id string) error {
 	return e.bumpGeneration(ctx, id, "etcdSnapshotCreate", nil)
+}
+
+// SetSnapshotSchedule sets rkeConfig.etcd.{snapshotScheduleCron,snapshotRetention} (Rancher v2.15.3
+// pkg/apis/rke.cattle.io/v1 ETCD), which Rancher passes to RKE2 as etcd-snapshot-schedule-cron/-retention.
+func (e *Engine) SetSnapshotSchedule(ctx context.Context, id string, s domain.SnapshotSchedule) error {
+	patch, _ := json.Marshal(map[string]any{"spec": map[string]any{"rkeConfig": map[string]any{"etcd": map[string]any{
+		"snapshotScheduleCron": s.Cron, "snapshotRetention": s.Retention}}}})
+	_, err := e.prov().Patch(ctx, id, types.MergePatchType, patch, metav1.PatchOptions{})
+	return mapErr(err)
 }
 
 // RestoreSnapshot uses restoreRKEConfig "none": etcd data only, keeping the current version and config.

@@ -162,17 +162,17 @@ func TestRegistration(t *testing.T) {
 		crt("c-3", "crt-token-x", "nodeCommand", "curl ... --token s3cr3t"),
 		u("provisioning.cattle.io/v1", "Cluster", namespace, "fresh", nil, nil),
 	)
-	r, err := e.Registration(ctx, "rke")
-	if err != nil || !strings.Contains(r.Command, "system-agent-install") || r.Token != (domain.SecretRef{Namespace: "c-m-1", Name: "crt-token-abc", Key: "token"}) {
+	r, err := e.Registration(ctx, "rke", []string{"worker"})
+	if err != nil || !strings.HasSuffix(r.Command, "--token {token} --worker") || r.Token != (domain.SecretRef{Namespace: "c-m-1", Name: "crt-token-abc", Key: "token"}) {
 		t.Errorf("provisioned: %+v %v", r, err)
 	}
-	if r, err := e.Registration(ctx, "imp"); err != nil || !strings.HasPrefix(r.Command, "kubectl apply") {
+	if r, err := e.Registration(ctx, "imp", nil); err != nil || !strings.HasPrefix(r.Command, "kubectl apply") {
 		t.Errorf("imported: %+v %v", r, err)
 	}
-	if r, err := e.Registration(ctx, "leaky"); err == nil || strings.Contains(r.Command+err.Error(), "s3cr3t") {
+	if r, err := e.Registration(ctx, "leaky", nil); err == nil || strings.Contains(r.Command+err.Error(), "s3cr3t") {
 		t.Errorf("command with inlined token must be refused without echoing it: %+v %v", r, err)
 	}
-	if _, err := e.Registration(ctx, "fresh"); !errors.Is(err, engine.ErrNotReady) {
+	if _, err := e.Registration(ctx, "fresh", nil); !errors.Is(err, engine.ErrNotReady) {
 		t.Errorf("unlinked cluster: %v", err)
 	}
 	imp, err := e.ImportCluster(ctx, domain.ImportRequest{Name: "brownfield"})
@@ -312,5 +312,30 @@ func TestBumpGenerationConflicts(t *testing.T) {
 	})
 	if err := e.CreateSnapshot(ctx, "rke"); !errors.Is(err, engine.ErrConflict) {
 		t.Fatalf("concurrent same-operation request must be refused: %v", err)
+	}
+}
+
+func TestSnapshotSchedule(t *testing.T) {
+	ctx := context.Background()
+	e := newEngine(u("provisioning.cattle.io/v1", "Cluster", namespace, "rke", nil, map[string]any{
+		"spec": map[string]any{"kubernetesVersion": "v1.34.12+rke2r1", "rkeConfig": map[string]any{
+			"etcd": map[string]any{"s3": map[string]any{"bucket": "keep-me"}}}},
+	}))
+	if c, _ := e.GetCluster(ctx, "rke"); c.SnapshotSchedule != nil {
+		t.Fatalf("unset schedule reported as %+v", c.SnapshotSchedule)
+	}
+	if err := e.SetSnapshotSchedule(ctx, "rke", domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.GetCluster(ctx, "rke")
+	if err != nil || c.SnapshotSchedule == nil || *c.SnapshotSchedule != (domain.SnapshotSchedule{Cron: "0 */6 * * *", Retention: 12}) {
+		t.Fatalf("schedule round trip: %+v %v", c.SnapshotSchedule, err)
+	}
+	p, _ := e.prov().Get(ctx, "rke", metav1.GetOptions{})
+	if b, _, _ := unstructured.NestedString(p.Object, "spec", "rkeConfig", "etcd", "s3", "bucket"); b != "keep-me" {
+		t.Fatalf("patch clobbered other etcd settings: %v", p.Object["spec"])
+	}
+	if err := e.SetSnapshotSchedule(ctx, "missing", domain.SnapshotSchedule{Cron: "0 * * * *", Retention: 1}); !errors.Is(err, engine.ErrNotFound) {
+		t.Fatalf("missing cluster: %v", err)
 	}
 }

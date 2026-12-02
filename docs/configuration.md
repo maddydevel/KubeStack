@@ -23,6 +23,8 @@ All KubeStack configuration is via Helm chart values or environment variables. T
 | `controller.enabled` | — | No | `true` | Deploy kubestack-controller |
 | `service.port` | — | No | `80` | Service port |
 
+The portal session cookie holds the ID token, so the token must stay under about 3.9 KB. IdPs that list every group membership (Entra ID, large Keycloak realms) can exceed that; login then fails with "ID token is too large". Limit the groups claim to the groups KubeStack needs (Entra: "Groups assigned to the application"; Keycloak: a filtered group mapper).
+
 ## Environment variables (API binary)
 
 | Variable | Meaning | Notes |
