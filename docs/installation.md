@@ -4,7 +4,7 @@ Install KubeStack into Rancher's local cluster using the Helm chart. The chart i
 
 ## Prerequisites
 
-- A Kubernetes cluster running community Rancher v2.15.3 (see `deploy/compat.yaml`)
+- A Kubernetes cluster running community Rancher v2.16.0 or v2.15.3 (see `deploy/compat.yaml`)
 - `helm` v3.16+
 - `kubectl` configured with access to the Rancher local cluster
 - An OIDC Identity Provider (IdP) reachable from the cluster (Dex, Keycloak, Okta, etc.)
@@ -17,8 +17,10 @@ Install KubeStack into Rancher's local cluster using the Helm chart. The chart i
 kubectl create ns kubestack
 
 kubectl -n kubestack create secret generic kubestack-db \
-  --from-literal=DATABASE_URL='postgres://postgres:<password>@<host>:5432/postgres?sslmode=disable'
+  --from-literal=DATABASE_URL='postgres://postgres:<password>@<host>:5432/postgres?sslmode=verify-full'
 ```
+
+Use `sslmode=verify-full` (the database server CA must be trusted) so audit records are encrypted in transit; at rest, use PostgreSQL storage encryption. KubeStack stores no secrets in the database (ADR 0006).
 
 Omit `kubestack-db` to run with an in-memory audit trail (lost on restart, dev only).
 
