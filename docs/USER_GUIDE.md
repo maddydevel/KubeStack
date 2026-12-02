@@ -42,7 +42,7 @@ The first node of a new cluster must have the control plane and etcd roles.
 ## Upgrade a cluster
 
 1. Click **Upgrade** on a `provisioned` cluster managed by Rancher (`upgradeOwner: rancher`).
-2. Choose a target version one minor at a time.
+2. Choose a target version. Only versions the skew rules allow are offered (newer, at most one minor ahead, in the release catalog).
 3. Pre-flight checks run automatically: recent etcd snapshot (< 24h old), all nodes ready, version in catalog.
 4. If any check fails, the upgrade is refused with a reason. Fix the issue and retry.
 

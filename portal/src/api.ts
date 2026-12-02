@@ -38,6 +38,8 @@ export interface Cluster {
   /** Absent: the engine's default schedule applies. */
   snapshotSchedule?: SnapshotSchedule;
   operations: Record<Operation, { allowed: boolean; reason?: string }>;
+  /** Catalog versions the server's skew rules allow next; empty when upgrade is not permitted. */
+  upgradeTargets: string[];
 }
 
 export interface AuditRecord {

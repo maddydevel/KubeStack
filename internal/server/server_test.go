@@ -44,6 +44,14 @@ func TestUpgradeFlow(t *testing.T) {
 	h, eng, st := setup("admins")
 	body := `{"kubernetesVersion":"v1.35.9+rke2r1"}`
 
+	// The view offers only versions the skew rules allow; tiers that cannot upgrade get none.
+	if w := do(h, "GET", "/api/v1/clusters/prod-eu", "", ""); !strings.Contains(w.Body.String(), `"upgradeTargets":["v1.35.9+rke2r1"]`) {
+		t.Fatalf("prod-eu upgrade targets: %s", w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/clusters/analytics-eks", "", ""); !strings.Contains(w.Body.String(), `"upgradeTargets":[]`) {
+		t.Fatalf("hosted cluster must have no upgrade targets: %s", w.Body)
+	}
+
 	if w := do(h, "POST", "/api/v1/clusters/prod-eu/upgrade", body, ""); w.Code != 400 {
 		t.Fatalf("missing idempotency key: got %d", w.Code)
 	}

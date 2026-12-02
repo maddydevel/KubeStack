@@ -6,13 +6,12 @@ import EmptyState from "./empty-state";
 type DashboardProps = {
   me: Me;
   clusters: Cluster[];
-  versions: string[];
   audit: Array<{ id: number; time: string; actor: string; action: string; clusterId: string; result: string; error?: string }>;
   active: string;
   onCreateCluster: () => void;
 };
 
-export default function Dashboard({ me, clusters, versions, audit, active, onCreateCluster }: DashboardProps) {
+export default function Dashboard({ me, clusters, audit, active, onCreateCluster }: DashboardProps) {
   const readyCount = clusters.filter((c) => c.ready).length;
   const notReadyCount = clusters.length - readyCount;
   const snapshotCount = clusters.reduce((sum, c) => sum + (c.operations.snapshot?.allowed ? 1 : 0), 0);
@@ -176,7 +175,7 @@ export default function Dashboard({ me, clusters, versions, audit, active, onCre
             </div>
           ) : (
             clusters.map((c) => (
-              <ClusterCard key={c.id} c={c} versions={versions} className="card-lift" />
+              <ClusterCard key={c.id} c={c} className="card-lift" />
             ))
           )}
         </div>

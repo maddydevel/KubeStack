@@ -12,6 +12,7 @@ const prod: Cluster = {
   tier: "provisioned",
   upgradeOwner: "rancher",
   kubernetesVersion: "v1.34.12+rke2r1",
+  upgradeTargets: ["v1.35.9+rke2r1"],
   ready: true,
   operations: {
     upgrade: { allowed: true },
@@ -30,6 +31,7 @@ const eks: Cluster = {
   tier: "hosted",
   upgradeOwner: "cloud",
   kubernetesVersion: "v1.33.4-eks",
+  upgradeTargets: [],
   ready: true,
   operations: {
     upgrade: { allowed: false, reason: "hosted clusters do not support upgrade from KubeStack" },
@@ -126,6 +128,16 @@ test("upgrade needs explicit confirmation and shows pre-flight failures", async 
   await user.click(screen.getByRole("checkbox"));
   await user.click(start);
   expect(await screen.findByText(/latest etcd snapshot is 72h/)).toBeTruthy();
+});
+
+test("upgrade is disabled with a reason when no newer catalog version exists", async () => {
+  fetchMock.mockImplementation(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : url.endsWith("/clusters") ? [{ ...prod, upgradeTargets: [] }] : [])),
+  );
+  renderApp();
+  const button = within(await cardFor("prod-eu")).getByRole("button", { name: "Upgrade" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  expect(button.title).toBe("Already at the newest version in the release catalog");
 });
 
 test("signed-out users get a sign-in link and no cluster data is requested", async () => {

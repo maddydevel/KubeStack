@@ -3,6 +3,7 @@
 package upgrade
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -85,5 +86,26 @@ func TestPreflightFrom(t *testing.T) {
 	)
 	if !p.LatestSnapshot.Equal(now.Add(-time.Hour)) || p.ReadyNodes != 1 || p.TotalNodes != 2 {
 		t.Errorf("failed snapshots must be ignored and nodes counted: %+v", p)
+	}
+}
+
+func TestTargets(t *testing.T) {
+	// The catalog is generated, so derive expectations from it: every target is a valid next step.
+	cat := Versions()
+	first := cat[0]
+	got := Targets(first)
+	if len(got) == 0 || slices.Contains(got, first) {
+		t.Fatalf("targets from %s: %v", first, got)
+	}
+	for _, v := range got {
+		if err := ValidateSkew(first, v); err != nil {
+			t.Errorf("target %s: %v", v, err)
+		}
+	}
+	if got := Targets(cat[len(cat)-1]); len(got) != 0 {
+		t.Errorf("newest version has targets %v", got)
+	}
+	if got := Targets("garbage"); got == nil || len(got) != 0 {
+		t.Errorf("unparseable version: %#v", got)
 	}
 }

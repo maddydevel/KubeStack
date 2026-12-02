@@ -121,6 +121,7 @@ components:
         kubernetesVersion: {type: string}
         ready: {type: boolean}
         snapshotSchedule: {$ref: "#/components/schemas/SnapshotSchedule", description: absent = the engine's default schedule}
+        upgradeTargets: {type: array, items: {type: string}, description: "catalog versions the skew rules allow next (empty when upgrade is not permitted); pre-flight still runs on upgrade"}
         operations: {type: object, properties: {snapshotSchedule: {$ref: "#/components/schemas/Permission"}, upgrade: {$ref: "#/components/schemas/Permission"}, delete: {$ref: "#/components/schemas/Permission"}, register: {$ref: "#/components/schemas/Permission"}, snapshot: {$ref: "#/components/schemas/Permission"}, restore: {$ref: "#/components/schemas/Permission"}, removeNode: {$ref: "#/components/schemas/Permission"}, access: {$ref: "#/components/schemas/Permission"}}}
     Access:
       type: object

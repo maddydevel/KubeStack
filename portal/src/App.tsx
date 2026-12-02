@@ -76,7 +76,6 @@ export default function App() {
           <Dashboard
             me={me.data}
             clusters={clusters.data ?? []}
-            versions={versions.data ?? []}
             audit={audit.data ?? []}
             active={active}
             onCreateCluster={() => setRegisterOpen(true)}

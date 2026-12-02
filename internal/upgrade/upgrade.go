@@ -78,6 +78,18 @@ func ValidateSkew(current, target string) error {
 	return nil
 }
 
+// Targets lists the catalog versions current may upgrade to under the skew rules, oldest first.
+// Never nil, so the API always sends a list.
+func Targets(current string) []string {
+	t := []string{}
+	for _, v := range Versions() {
+		if ValidateSkew(current, v) == nil {
+			t = append(t, v)
+		}
+	}
+	return t
+}
+
 type Preflight struct {
 	LatestSnapshot time.Time // zero = no successful snapshot
 	ReadyNodes     int

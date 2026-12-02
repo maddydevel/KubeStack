@@ -145,6 +145,8 @@ func (s *Server) wrap(mutating, idempotent bool, h handler) http.Handler {
 type clusterView struct {
 	domain.Cluster
 	Operations map[domain.Operation]permission `json:"operations"`
+	// UpgradeTargets are the catalog versions the skew rules allow next; the full pre-flight still runs on upgrade.
+	UpgradeTargets []string `json:"upgradeTargets"`
 }
 
 type permission struct {
@@ -153,7 +155,10 @@ type permission struct {
 }
 
 func view(c domain.Cluster) clusterView {
-	v := clusterView{Cluster: c, Operations: map[domain.Operation]permission{}}
+	v := clusterView{Cluster: c, Operations: map[domain.Operation]permission{}, UpgradeTargets: []string{}}
+	if ok, _ := c.Allowed(domain.OpUpgrade); ok {
+		v.UpgradeTargets = upgrade.Targets(c.KubernetesVersion)
+	}
 	for _, op := range domain.Operations {
 		ok, why := c.Allowed(op)
 		v.Operations[op] = permission{ok, why}

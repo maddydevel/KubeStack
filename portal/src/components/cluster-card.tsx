@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, registrationScript, ApiError, type Cluster, type Access, type Operation } from "../api";
 import { StatusIndicator } from "./status-indicator";
 
-type ClusterCardProps = { c: Cluster; versions: string[]; className?: string };
+type ClusterCardProps = { c: Cluster; className?: string };
 
 const OP_LABELS: Record<Operation, string> = {
   upgrade: "Upgrade",
@@ -17,9 +17,10 @@ const OP_LABELS: Record<Operation, string> = {
   snapshotSchedule: "Snapshot schedule",
 };
 
-export default function ClusterCard({ c, versions, className }: ClusterCardProps) {
+export default function ClusterCard({ c, className }: ClusterCardProps) {
   const [open, setOpen] = useState<Operation | null>(null);
   const tier = c.tier === "provisioned" ? "provisioned" : c.tier === "hosted" ? "hosted" : "attached";
+  const canUpgrade = c.operations.upgrade?.allowed && c.upgradeTargets.length > 0;
 
   return (
     <article className={`surface surface-hover group p-4 ${className ?? ""}`}>
@@ -93,14 +94,14 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
             <span aria-hidden="true">↗</span> Connect
           </button>
         )}
-        {c.operations.upgrade && versions.length > 0 && (
+        {c.operations.upgrade && (
           <button
-            disabled={!c.operations.upgrade.allowed}
-            title={c.operations.upgrade.reason}
+            disabled={!canUpgrade}
+            title={c.operations.upgrade.reason ?? (canUpgrade ? undefined : "Already at the newest version in the release catalog")}
             aria-label="Upgrade"
             onClick={() => setOpen("upgrade")}
             className={`rounded px-3 py-1.5 text-xs flex items-center gap-1.5 transition-colors ${
-              c.operations.upgrade.allowed ? "btn-brand" : "text-text-quaternary opacity-50"
+              canUpgrade ? "btn-brand" : "text-text-quaternary opacity-50"
             }`}
           >
             <span aria-hidden="true">↟</span> Upgrade
@@ -137,7 +138,7 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
           </button>
         )}
         {open === "upgrade" && (
-          <UpgradeInline c={c} versions={versions} onClose={() => setOpen(null)} />
+          <UpgradeInline c={c} onClose={() => setOpen(null)} />
         )}
         {open === "register" && (
           <RegisterInline c={c} onClose={() => setOpen(null)} />
@@ -166,8 +167,8 @@ export default function ClusterCard({ c, versions, className }: ClusterCardProps
   );
 }
 
-function UpgradeInline({ c, versions, onClose }: { c: Cluster; versions: string[]; onClose: () => void }) {
-  const [target, setTarget] = useState(versions.find((v) => v > c.kubernetesVersion) ?? versions.at(-1)!);
+function UpgradeInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
+  const [target, setTarget] = useState(c.upgradeTargets[0]);
   const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -181,7 +182,7 @@ function UpgradeInline({ c, versions, onClose }: { c: Cluster; versions: string[
           onChange={(e) => setTarget(e.target.value)}
           className="rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary"
         >
-          {versions.map((v) => (
+          {c.upgradeTargets.map((v) => (
             <option key={v} value={v}>
               {v}
             </option>
