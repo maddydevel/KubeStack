@@ -4,7 +4,7 @@ Install KubeStack into Rancher's local cluster using the Helm chart. The chart i
 
 ## Prerequisites
 
-- A Kubernetes cluster running community Rancher v2.16.0 or v2.15.3 (see `deploy/compat.yaml`)
+- A Kubernetes cluster running community Rancher v2.15.3 (see `deploy/compat.yaml`)
 - `helm` v3.16+
 - `kubectl` configured with access to the Rancher local cluster
 - An OIDC Identity Provider (IdP) reachable from the cluster (Dex, Keycloak, Okta, etc.)
