@@ -96,7 +96,7 @@ paths:
   /api/v1/audit:
     get:
       summary: Audit trail, newest first
-      parameters: [{name: limit, in: query, schema: {type: integer, maximum: 500}}]
+      parameters: [{name: limit, in: query, schema: {type: integer, maximum: 500}}, {name: cluster, in: query, description: only this cluster's records, schema: {type: string}}]
       responses: {"200": {description: records, content: {application/json: {schema: {type: array, items: {$ref: "#/components/schemas/AuditRecord"}}}}}}
 components:
   securitySchemes:

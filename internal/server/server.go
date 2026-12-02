@@ -210,7 +210,7 @@ func (s *Server) listAudit(r *http.Request, _ auth.User) reply {
 	if err != nil || limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	recs, err := s.Store.ListAudit(r.Context(), limit)
+	recs, err := s.Store.ListAudit(r.Context(), r.URL.Query().Get("cluster"), limit)
 	if err != nil {
 		slog.Error("list audit", "err", err)
 		return fail(http.StatusServiceUnavailable, "store unavailable")

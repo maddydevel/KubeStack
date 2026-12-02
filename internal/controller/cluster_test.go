@@ -73,7 +73,7 @@ func synced(t *testing.T, obj *v1alpha1.KubeStackCluster) *metav1.Condition {
 
 func actions(t *testing.T, st *store.Memory) []string {
 	t.Helper()
-	recs, err := st.ListAudit(context.Background(), 100)
+	recs, err := st.ListAudit(context.Background(), "", 100)
 	if err != nil {
 		t.Fatal(err)
 	}

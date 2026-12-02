@@ -30,7 +30,8 @@ export default function App() {
   const qc = useQueryClient();
   const clusters = useQuery({ queryKey: ["clusters"], queryFn: api.clusters, enabled: !!me.data });
   const versions = useQuery({ queryKey: ["versions"], queryFn: api.versions, staleTime: Infinity, enabled: !!me.data });
-  const audit = useQuery({ queryKey: ["audit"], queryFn: api.audit, enabled: !!me.data });
+  const [auditCluster, setAuditCluster] = useState("");
+  const audit = useQuery({ queryKey: ["audit", auditCluster], queryFn: () => api.audit(auditCluster), enabled: !!me.data });
 
   const [active, setActive] = useState<string>("clusters");
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -77,6 +78,8 @@ export default function App() {
             me={me.data}
             clusters={clusters.data ?? []}
             audit={audit.data ?? []}
+            auditCluster={auditCluster}
+            setAuditCluster={setAuditCluster}
             active={active}
             onCreateCluster={() => setRegisterOpen(true)}
           />

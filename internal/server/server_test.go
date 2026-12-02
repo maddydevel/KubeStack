@@ -70,7 +70,7 @@ func TestUpgradeFlow(t *testing.T) {
 	if w.Code != http.StatusAccepted || w.Header().Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("replay: %d %v", w.Code, w.Header())
 	}
-	recs, _ := st.ListAudit(context.Background(), 10)
+	recs, _ := st.ListAudit(context.Background(), "", 10)
 	if len(recs) != 2 || recs[0].Result != audit.ResultSuccess || recs[1].Result != audit.ResultAttempt || recs[0].Actor != "alice" {
 		t.Fatalf("audit: %+v", recs)
 	}
@@ -94,7 +94,7 @@ func TestCapabilityRefusals(t *testing.T) {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body)
 		}
 	}
-	if recs, _ := st.ListAudit(context.Background(), 10); len(recs) != 0 {
+	if recs, _ := st.ListAudit(context.Background(), "", 10); len(recs) != 0 {
 		t.Errorf("refused ops must not reach the engine: %+v", recs)
 	}
 }
@@ -152,9 +152,15 @@ func TestImportAndRegistration(t *testing.T) {
 	if w := do(h, "POST", "/api/v1/clusters/import", `{"name":"brownfield"}`, ""); w.Code != 201 || !strings.Contains(w.Body.String(), `"tier":"attached"`) {
 		t.Fatalf("import: %d %s", w.Code, w.Body)
 	}
-	recs, _ := st.ListAudit(context.Background(), 10)
+	recs, _ := st.ListAudit(context.Background(), "", 10)
 	if len(recs) != 2 || recs[0].Action != "import" || recs[0].Result != audit.ResultSuccess {
 		t.Fatalf("import audit: %+v", recs)
+	}
+	if w := do(h, "GET", "/api/v1/audit?cluster=brownfield", "", ""); w.Code != 200 || strings.Count(w.Body.String(), `"clusterId":"brownfield"`) != 2 {
+		t.Fatalf("audit filtered by cluster: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/audit?cluster=prod-eu", "", ""); strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Fatalf("other clusters' records leaked into the filter: %s", w.Body)
 	}
 	w := do(h, "GET", "/api/v1/clusters/brownfield/registration", "", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "{token}") || !strings.Contains(w.Body.String(), `"key":"token"`) {
@@ -214,7 +220,7 @@ func TestSnapshotRestoreAndNodes(t *testing.T) {
 	if nodes, _ := eng.Nodes(context.Background(), "prod-eu"); len(nodes) != 2 {
 		t.Fatalf("node not removed: %+v", nodes)
 	}
-	recs, _ := st.ListAudit(context.Background(), 20)
+	recs, _ := st.ListAudit(context.Background(), "", 20)
 	actions := map[string]int{}
 	for _, r := range recs {
 		if r.Result == audit.ResultSuccess {
@@ -281,7 +287,7 @@ func TestDeleteAuditedAndIdempotencyScopedPerUser(t *testing.T) {
 	if w := do(srv("alice"), "DELETE", "/api/v1/clusters/prod-eu", "", "d1"); w.Code != http.StatusAccepted {
 		t.Fatalf("delete: %d %s", w.Code, w.Body)
 	}
-	recs, _ := st.ListAudit(context.Background(), 10)
+	recs, _ := st.ListAudit(context.Background(), "", 10)
 	if len(recs) != 2 || recs[0].Action != "delete" || recs[0].Result != audit.ResultSuccess || recs[0].Before == nil {
 		t.Fatalf("audit: %+v", recs)
 	}
@@ -340,7 +346,7 @@ func TestCreateAuditHoldsNoServerSecrets(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
-	recs, _ := st.ListAudit(context.Background(), 10)
+	recs, _ := st.ListAudit(context.Background(), "", 10)
 	for _, r := range recs {
 		all, _ := json.Marshal(r)
 		if strings.Contains(string(all), "SECRETCA") || strings.Contains(string(all), group) {
@@ -368,7 +374,7 @@ func TestSnapshotSchedule(t *testing.T) {
 	if c, _ := eng.GetCluster(context.Background(), "prod-eu"); c.SnapshotSchedule == nil || c.SnapshotSchedule.Retention != 12 {
 		t.Fatalf("engine not updated: %+v", c.SnapshotSchedule)
 	}
-	recs, _ := st.ListAudit(context.Background(), 20)
+	recs, _ := st.ListAudit(context.Background(), "", 20)
 	var found bool
 	for _, r := range recs {
 		found = found || (r.Action == "snapshot-schedule" && r.Result == audit.ResultSuccess && r.ClusterID == "prod-eu")

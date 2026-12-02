@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS audit_records (
     result      TEXT NOT NULL,
     error       TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS audit_records_cluster ON audit_records (cluster_id, id DESC);
 
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     key         TEXT PRIMARY KEY,

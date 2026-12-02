@@ -123,6 +123,8 @@ test("upgrade needs explicit confirmation and shows pre-flight failures", async 
   const user = userEvent.setup();
   renderApp();
   await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Upgrade" }));
+  // Only the server's skew-valid targets are offered, never the whole catalog.
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["v1.35.9+rke2r1"]);
   const start = screen.getByRole("button", { name: "Start upgrade" });
   expect((start as HTMLButtonElement).disabled).toBe(true);
   await user.click(screen.getByRole("checkbox"));
@@ -262,6 +264,20 @@ test("sidebar navigation switches between clusters, audit trail and settings", a
   expect(await screen.findAllByRole("heading", { name: "Settings" })).not.toHaveLength(0);
   await nav("Clusters");
   expect(await cardFor("prod-eu")).toBeTruthy();
+});
+
+test("audit trail can be narrowed to one cluster and shows the date", async () => {
+  const rec = { id: 1, time: "2026-11-18T10:00:00Z", actor: "alice@example.com", action: "upgrade", clusterId: "prod-eu", result: "success" };
+  fetchMock.mockImplementation(async (url: string) =>
+    new Response(JSON.stringify(url.endsWith("/me") ? { name: "a", admin: true } : url.endsWith("/clusters") ? [prod, eks] : url.includes("/audit") ? [rec] : [])),
+  );
+  const user = userEvent.setup();
+  renderApp();
+  await cardFor("prod-eu");
+  await user.click(screen.getAllByRole("button", { name: "Audit trail" })[0]);
+  await user.selectOptions(await screen.findByLabelText("Cluster"), "prod-eu");
+  await vi.waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/audit?limit=100&cluster=prod-eu"))).toBe(true));
+  expect(screen.getByText(/2026/)).toBeTruthy();
 });
 
 test("add-cluster dialog creates at the chosen version or imports by name only", async () => {

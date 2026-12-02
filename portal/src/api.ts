@@ -94,7 +94,7 @@ export const api = {
   logout: () => fetch("/auth/logout", { method: "POST", credentials: "same-origin" }),
   clusters: () => call<Cluster[]>("GET", "/clusters"),
   versions: () => call<string[]>("GET", "/versions"),
-  audit: () => call<AuditRecord[]>("GET", "/audit?limit=50"),
+  audit: (cluster = "") => call<AuditRecord[]>("GET", `/audit?limit=100${cluster ? `&cluster=${encodeURIComponent(cluster)}` : ""}`),
   create: (name: string, kubernetesVersion: string) => call<Cluster>("POST", "/clusters", { name, kubernetesVersion }),
   importCluster: (name: string) => call<Cluster>("POST", "/clusters/import", { name }),
   // roles: provisioned clusters only, e.g. "worker"; the server adds the engine's role flags. Default: every role.
