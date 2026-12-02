@@ -304,13 +304,29 @@ function AccessInline({ c }: { c: Cluster }) {
 function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
   const [reg, setReg] = useState<{ command: string; token: { namespace: string; name: string; key: string } } | null>(null);
 
+  const provisioned = c.tier === "provisioned";
+  const [roles, setRoles] = useState("etcd,controlplane,worker");
+
   useEffect(() => {
-    api.registration(c.id).then(setReg).catch(() => setReg(null));
-  }, [c.id]);
+    setReg(null);
+    api.registration(c.id, provisioned ? roles : undefined).then(setReg).catch(() => setReg(null));
+  }, [c.id, provisioned, roles]);
+
+  const rolePicker = provisioned && (
+    <label className="flex items-center gap-2 text-[10px] text-text-tertiary mb-2">
+      Node role
+      <select value={roles} onChange={(e) => setRoles(e.target.value)} className="rounded bg-white/5 px-2 py-1 text-xs border border-white/5 text-text-secondary">
+        <option value="etcd,controlplane,worker">All roles (single node or small cluster)</option>
+        <option value="etcd,controlplane">Control plane + etcd</option>
+        <option value="worker">Worker</option>
+      </select>
+    </label>
+  );
 
   if (!reg) {
     return (
       <div className="mt-3 surface p-3 rounded-lg border border-white/5">
+        {rolePicker}
         <p className="text-[10px] text-text-tertiary">Loading registration command…</p>
         <div className="flex justify-end">
           <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">Close</button>
@@ -319,7 +335,7 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
     );
   }
 
-  const script = registrationScript(reg, c.tier === "provisioned");
+  const script = registrationScript(reg);
 
   return (
     <div className="mt-3 surface p-3 rounded-lg border border-white/5">
@@ -327,6 +343,7 @@ function RegisterInline({ c, onClose }: { c: Cluster; onClose: () => void }) {
         <span className="text-xs font-signature">Registration command</span>
         <button onClick={onClose} className="btn-ghost px-2 py-1 text-[10px]">Close</button>
       </div>
+      {rolePicker}
       <p className="text-[10px] text-text-tertiary mb-2">
         Run on each node. The first line reads the join token from the cluster's Secret with your own kubectl credentials.
       </p>

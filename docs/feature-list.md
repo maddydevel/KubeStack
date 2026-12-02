@@ -66,6 +66,7 @@ Comprehensive list of features implemented in KubeStack v0.2.1+, organized by ca
 | Feature | Description |
 |---------|-------------|
 | Registration command | Returns `{command, token: {namespace, name, key}}` with `{token}` placeholder |
+| Node roles | `?roles=worker` (or `etcd,controlplane`, default all) adds worker or control-plane nodes; provisioned only |
 | Token never logged | Placeholder never inlined; adapter fails closed if token leaks |
 | No Secret access | KubeStack service account has no permission to read token Secrets |
 | Operator reads token | Portal shows a script whose first line reads the token with the operator's kubectl |

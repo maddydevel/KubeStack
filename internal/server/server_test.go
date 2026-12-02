@@ -152,6 +152,20 @@ func TestImportAndRegistration(t *testing.T) {
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "{token}") || !strings.Contains(w.Body.String(), `"key":"token"`) {
 		t.Fatalf("registration: %d %s", w.Code, w.Body)
 	}
+	if w := do(h, "GET", "/api/v1/clusters/brownfield/registration?roles=worker", "", ""); w.Code != 422 {
+		t.Fatalf("roles for an attached cluster must be refused: %d %s", w.Code, w.Body)
+	}
+	// Provisioned: every role by default; worker-only nodes on request; unknown roles refused.
+	if w := do(h, "GET", "/api/v1/clusters/prod-eu/registration", "", ""); !strings.Contains(w.Body.String(), "--etcd --controlplane --worker") {
+		t.Fatalf("default roles: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/clusters/prod-eu/registration?roles=worker", "", ""); w.Code != 200 ||
+		!strings.Contains(w.Body.String(), "--worker") || strings.Contains(w.Body.String(), "--etcd") {
+		t.Fatalf("worker-only: %d %s", w.Code, w.Body)
+	}
+	if w := do(h, "GET", "/api/v1/clusters/prod-eu/registration?roles=worker,master", "", ""); w.Code != 422 {
+		t.Fatalf("unknown role: %d %s", w.Code, w.Body)
+	}
 	if w := do(h, "GET", "/api/v1/clusters/analytics-eks/registration", "", ""); w.Code != http.StatusConflict {
 		t.Fatalf("hosted registration must be refused: %d", w.Code)
 	}

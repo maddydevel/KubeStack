@@ -34,9 +34,15 @@ paths:
     parameters: [{$ref: "#/components/parameters/id"}]
     get:
       summary: How to join nodes (provisioned) or connect the agent (attached). Contains no secret (admin group)
+      parameters:
+        - name: roles
+          in: query
+          description: "Provisioned only: comma-separated roles the new node joins with (etcd, controlplane, worker); default all. Use \"worker\" to add worker nodes."
+          schema: {type: string, example: worker}
       responses:
         "200": {description: registration, content: {application/json: {schema: {$ref: "#/components/schemas/Registration"}}}}
         "409": {$ref: "#/components/responses/Error"}
+        "422": {$ref: "#/components/responses/Error"}
   /api/v1/clusters/{id}/access:
     parameters: [{$ref: "#/components/parameters/id"}]
     get:

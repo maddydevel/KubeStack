@@ -162,17 +162,17 @@ func TestRegistration(t *testing.T) {
 		crt("c-3", "crt-token-x", "nodeCommand", "curl ... --token s3cr3t"),
 		u("provisioning.cattle.io/v1", "Cluster", namespace, "fresh", nil, nil),
 	)
-	r, err := e.Registration(ctx, "rke")
-	if err != nil || !strings.Contains(r.Command, "system-agent-install") || r.Token != (domain.SecretRef{Namespace: "c-m-1", Name: "crt-token-abc", Key: "token"}) {
+	r, err := e.Registration(ctx, "rke", []string{"worker"})
+	if err != nil || !strings.HasSuffix(r.Command, "--token {token} --worker") || r.Token != (domain.SecretRef{Namespace: "c-m-1", Name: "crt-token-abc", Key: "token"}) {
 		t.Errorf("provisioned: %+v %v", r, err)
 	}
-	if r, err := e.Registration(ctx, "imp"); err != nil || !strings.HasPrefix(r.Command, "kubectl apply") {
+	if r, err := e.Registration(ctx, "imp", nil); err != nil || !strings.HasPrefix(r.Command, "kubectl apply") {
 		t.Errorf("imported: %+v %v", r, err)
 	}
-	if r, err := e.Registration(ctx, "leaky"); err == nil || strings.Contains(r.Command+err.Error(), "s3cr3t") {
+	if r, err := e.Registration(ctx, "leaky", nil); err == nil || strings.Contains(r.Command+err.Error(), "s3cr3t") {
 		t.Errorf("command with inlined token must be refused without echoing it: %+v %v", r, err)
 	}
-	if _, err := e.Registration(ctx, "fresh"); !errors.Is(err, engine.ErrNotReady) {
+	if _, err := e.Registration(ctx, "fresh", nil); !errors.Is(err, engine.ErrNotReady) {
 		t.Errorf("unlinked cluster: %v", err)
 	}
 	imp, err := e.ImportCluster(ctx, domain.ImportRequest{Name: "brownfield"})

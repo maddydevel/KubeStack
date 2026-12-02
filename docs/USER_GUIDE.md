@@ -29,6 +29,16 @@ The dashboard lists all clusters KubeStack knows about. For each cluster you see
 
 The cluster is provisioned through Rancher (RKE2 with Traefik ingress). It shows `Ready: false` until Rancher reports it ready; refresh the page.
 
+## Add nodes
+
+1. Click **Register** on a `provisioned` cluster and pick the **Node role**:
+   - **All roles** for a single-node or small cluster,
+   - **Control plane + etcd** for dedicated servers (use 3 for etcd quorum),
+   - **Worker** to add workload capacity.
+2. Run the script on each new node. Its first line reads the join token with your own `kubectl`; KubeStack never sees it.
+
+The first node of a new cluster must have the control plane and etcd roles.
+
 ## Upgrade a cluster
 
 1. Click **Upgrade** on a `provisioned` cluster managed by Rancher (`upgradeOwner: rancher`).

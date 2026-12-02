@@ -127,7 +127,7 @@ func TestE2E(t *testing.T) {
 	// Node registration: command with placeholder, token in a Secret we only reference.
 	var reg domain.Registration
 	eventually(t, 2*time.Minute, "registration command", func() (bool, error) {
-		reg, err = e.Registration(ctx, name)
+		reg, err = e.Registration(ctx, name, domain.NodeRoles)
 		return err == nil, err
 	})
 	if !strings.Contains(reg.Command, "--server "+serverURL) || !strings.Contains(reg.Command, "--token "+domain.TokenPlaceholder) {
@@ -207,7 +207,7 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("setting %s: %v", versionMgmtSetting, err)
 	}
 	eventually(t, 2*time.Minute, "import command", func() (bool, error) {
-		reg, err = e.Registration(ctx, imp)
+		reg, err = e.Registration(ctx, imp, nil)
 		return err == nil, err
 	})
 	if !strings.HasPrefix(reg.Command, "kubectl apply -f "+serverURL+"/v3/import/"+domain.TokenPlaceholder+"_") {

@@ -272,7 +272,7 @@ func (e *Engine) ImportCluster(ctx context.Context, r domain.ImportRequest) (dom
 // carry a "{token}" placeholder and the token lives in the Secret named by status.tokenSecretName
 // (key "token") in the management cluster's namespace — see Rancher v2.15.3
 // pkg/controllers/dashboard/clusterregistrationtoken/{status,token_secret}.go. status.token is never read.
-func (e *Engine) Registration(ctx context.Context, id string) (domain.Registration, error) {
+func (e *Engine) Registration(ctx context.Context, id string, roles []string) (domain.Registration, error) {
 	p, err := e.prov().Get(ctx, id, metav1.GetOptions{})
 	if err != nil {
 		return domain.Registration{}, mapErr(err)
@@ -298,6 +298,13 @@ func (e *Engine) Registration(ctx context.Context, id string) (domain.Registrati
 		if !strings.Contains(cmd, domain.TokenPlaceholder) {
 			// An engine that inlines the token would leak it through our API (rule 15).
 			return domain.Registration{}, fmt.Errorf("registration command embeds a token; refusing to return it")
+		}
+		if field == "nodeCommand" {
+			// Role flags of the system-agent install script, as in the custom-cluster registration command the
+			// Rancher UI builds; all three verified by hack/acceptance.sh.
+			for _, r := range roles {
+				cmd += " --" + r
+			}
 		}
 		return domain.Registration{Command: cmd, Token: domain.SecretRef{Namespace: mid, Name: secret, Key: "token"}}, nil
 	}

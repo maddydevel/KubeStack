@@ -102,12 +102,15 @@ func (e *Engine) ImportCluster(_ context.Context, r domain.ImportRequest) (domai
 	return c.Cluster, nil
 }
 
-func (e *Engine) Registration(_ context.Context, id string) (domain.Registration, error) {
+func (e *Engine) Registration(_ context.Context, id string, roles []string) (domain.Registration, error) {
 	c, err := e.GetCluster(context.Background(), id)
 	if err != nil {
 		return domain.Registration{}, err
 	}
 	cmd := "curl -fL https://engine.example/install.sh | sudo sh -s - --token " + domain.TokenPlaceholder
+	for _, r := range roles {
+		cmd += " --" + r
+	}
 	if c.Tier == domain.TierAttached {
 		cmd = "kubectl apply -f https://engine.example/import/" + domain.TokenPlaceholder + "_" + id + ".yaml"
 	}

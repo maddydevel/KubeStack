@@ -56,8 +56,11 @@ beforeEach(() => {
       if (url.endsWith("/snapshots") && (!init?.method || init.method === "GET"))
         return [{ name: "prod-eu-etcd-1", createdAt: "2026-11-18T10:00:00Z", successful: true }];
       if (url.endsWith("/nodes")) return [{ name: "cp-0", ready: true, roles: ["etcd", "controlplane"] }];
-      if (url.endsWith("/registration"))
-        return { command: "curl -fL https://e/install.sh | sudo sh -s - --token {token}", token: { namespace: "c-m-1", name: "crt-token-a", key: "token" } };
+      if (url.includes("/registration")) {
+        const roles = new URL(url, "http://x").searchParams.get("roles");
+        const flags = roles ? roles.split(",").map((r) => ` --${r}`).join("") : "";
+        return { command: `curl -fL https://e/install.sh | sudo sh -s - --token {token}${flags}`, token: { namespace: "c-m-1", name: "crt-token-a", key: "token" } };
+      }
       if (url.endsWith("/snapshot-schedule")) {
         const s = JSON.parse(String(init?.body));
         return s.cron === "bad" ? { error: "cron must be 5 space-separated fields" } : { ...prod, snapshotSchedule: s };
@@ -149,10 +152,19 @@ test("registration shows a script that reads the token via kubectl, never the to
   expect(script).not.toContain("{token}");
 });
 
+test("worker nodes get a worker-only join command from the server", async () => {
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(within(await cardFor("prod-eu")).getByRole("button", { name: "Register" }));
+  await screen.findByLabelText("Registration command");
+  await user.selectOptions(screen.getByLabelText("Node role"), "worker");
+  await vi.waitFor(() => expect(screen.getByLabelText("Registration command").textContent).toMatch(/--token \$\{TOKEN\} --worker$/));
+  expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/clusters/prod-eu/registration?roles=worker"))).toBe(true);
+});
+
 test("import URL placeholder is braced so the shell does not swallow the suffix", () => {
   const s = registrationScript(
     { command: "kubectl apply -f https://r/v3/import/{token}_c-2.yaml", token: { namespace: "c-2", name: "t", key: "token" } },
-    false,
   );
   expect(s.split("\n")[1]).toBe("kubectl apply -f https://r/v3/import/${TOKEN}_c-2.yaml");
 });

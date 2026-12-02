@@ -173,6 +173,42 @@ func (r ImportRequest) Validate() error { return validName(r.Name) }
 // TokenPlaceholder appears literally in Registration.Command where the join token goes.
 const TokenPlaceholder = "{token}"
 
+// NodeRoles in canonical order. A provisioned cluster's first node needs etcd and controlplane.
+var NodeRoles = []string{"etcd", "controlplane", "worker"}
+
+// JoinRoles validates the roles a new node joins a cluster with, in canonical order. Empty means
+// every role on a provisioned cluster; an attached cluster's nodes are not joined through us.
+func JoinRoles(tier Tier, roles []string) ([]string, error) {
+	if tier != TierProvisioned {
+		if len(roles) > 0 {
+			return nil, fmt.Errorf("node roles apply only to provisioned clusters")
+		}
+		return nil, nil
+	}
+	if len(roles) == 0 {
+		return append([]string(nil), NodeRoles...), nil // callers must not alias the package var
+	}
+	var out []string
+	for _, r := range NodeRoles {
+		n := 0
+		for _, x := range roles {
+			if x == r {
+				n++
+			}
+		}
+		if n > 1 {
+			return nil, fmt.Errorf("node role %q given twice", r)
+		}
+		if n == 1 {
+			out = append(out, r)
+		}
+	}
+	if len(out) != len(roles) {
+		return nil, fmt.Errorf("node roles must be among %s", strings.Join(NodeRoles, ", "))
+	}
+	return out, nil
+}
+
 // Registration tells an operator how to join nodes (provisioned) or connect an existing cluster
 // (attached). The token itself never passes through KubeStack (rule 15): it stays in the referenced
 // Kubernetes Secret, which the operator reads with their own credentials.

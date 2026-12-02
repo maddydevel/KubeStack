@@ -95,7 +95,9 @@ export const api = {
   audit: () => call<AuditRecord[]>("GET", "/audit?limit=50"),
   create: (name: string, kubernetesVersion: string) => call<Cluster>("POST", "/clusters", { name, kubernetesVersion }),
   importCluster: (name: string) => call<Cluster>("POST", "/clusters/import", { name }),
-  registration: (id: string) => call<Registration>("GET", `/clusters/${encodeURIComponent(id)}/registration`),
+  // roles: provisioned clusters only, e.g. "worker"; the server adds the engine's role flags. Default: every role.
+  registration: (id: string, roles?: string) =>
+    call<Registration>("GET", `/clusters/${encodeURIComponent(id)}/registration${roles ? `?roles=${encodeURIComponent(roles)}` : ""}`),
   access: (id: string) => call<Access>("GET", `/clusters/${encodeURIComponent(id)}/access`),
   snapshots: (id: string) => call<Snapshot[]>("GET", `/clusters/${encodeURIComponent(id)}/snapshots`),
   takeSnapshot: (id: string) => call<unknown>("POST", `/clusters/${encodeURIComponent(id)}/snapshots`),
@@ -135,8 +137,8 @@ current-context: ${name}
 }
 
 /** Shell snippet: the operator reads the token with their own kubectl credentials; KubeStack never sees it. */
-export function registrationScript(r: Registration, provisioned: boolean): string {
+export function registrationScript(r: Registration): string {
   const read = `TOKEN=$(kubectl -n ${r.token.namespace} get secret ${r.token.name} -o jsonpath='{.data.${r.token.key}}' | base64 -d)`;
-  const cmd = r.command.split("{token}").join("${TOKEN}") + (provisioned ? " --etcd --controlplane --worker" : "");
+  const cmd = r.command.split("{token}").join("${TOKEN}");
   return `${read}\n${cmd}`;
 }

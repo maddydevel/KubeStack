@@ -35,18 +35,18 @@ wait_restart() {
 
 api POST /clusters "{\"name\":\"$NAME\",\"kubernetesVersion\":\"$FROM\"}"; expect 201 "create $NAME ($FROM)"
 wait_for "registration command issued" '.command | contains("{token}")' "/clusters/$NAME/registration" 5
-api GET "/clusters/$NAME/registration"
+api GET "/clusters/$NAME/registration?roles=etcd,controlplane,worker"
 if [[ $JOIN == local ]]; then
   ns=$(jq -r .token.namespace <<<"$BODY") secret=$(jq -r .token.name <<<"$BODY") key=$(jq -r .token.key <<<"$BODY")
   TOKEN=$(kubectl -n "$ns" get secret "$secret" -o "jsonpath={.data.$key}" | base64 -d)
   cmd=$(jq -r .command <<<"$BODY")
   echo ">>> joining this host as an etcd+controlplane+worker node"
   # The output never shows the token: it is replaced before it reaches the log.
-  bash -o pipefail -c "${cmd//\{token\}/$TOKEN} --etcd --controlplane --worker" 2>&1 | sed "s/$TOKEN/<token>/g" > "${JOIN_LOG:-/dev/null}" ||
+  bash -o pipefail -c "${cmd//\{token\}/$TOKEN}" 2>&1 | sed "s/$TOKEN/<token>/g" > "${JOIN_LOG:-/dev/null}" ||
     { echo "FAIL: node join script (log: ${JOIN_LOG:-unset})"; exit 1; }
   unset TOKEN
 else
-  echo; echo ">>> Join $NODES nodes with the portal's 'Add nodes' script (at least 3 etcd+controlplane, 1 worker-only), then press Enter."; read -r
+  echo; echo ">>> Join $NODES nodes with the portal's 'Add nodes' script (at least 3 'Control plane + etcd', 1 'Worker'), then press Enter."; read -r
 fi
 wait_for "$NODES nodes ready" "length == $NODES and all(.ready)" "/clusters/$NAME/nodes" 30
 wait_for "cluster ready" '.ready' "/clusters/$NAME" 15

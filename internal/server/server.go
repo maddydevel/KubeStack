@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"kubestack.dev/kubestack/internal/audit"
@@ -331,7 +332,15 @@ func (s *Server) registration(r *http.Request, _ auth.User) reply {
 	if ok, why := c.Allowed(domain.OpRegister); !ok {
 		return fail(http.StatusConflict, "registration not permitted", why)
 	}
-	reg, err := s.Engine.Registration(ctx, id)
+	var asked []string
+	if q := r.URL.Query().Get("roles"); q != "" {
+		asked = strings.Split(q, ",")
+	}
+	roles, err := domain.JoinRoles(c.Tier, asked)
+	if err != nil {
+		return fail(http.StatusUnprocessableEntity, err.Error())
+	}
+	reg, err := s.Engine.Registration(ctx, id, roles)
 	if err != nil {
 		return engineErr(err)
 	}

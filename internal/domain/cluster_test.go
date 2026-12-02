@@ -2,7 +2,10 @@
 
 package domain
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRemovalBlocked(t *testing.T) {
 	nodes := []Node{
@@ -124,6 +127,32 @@ func TestSnapshotScheduleValidate(t *testing.T) {
 	} {
 		if err := tc.s.Validate(); (err == nil) != tc.ok {
 			t.Errorf("%+v: err=%v, want ok=%v", tc.s, err, tc.ok)
+		}
+	}
+}
+
+func TestJoinRoles(t *testing.T) {
+	for _, c := range []struct {
+		tier Tier
+		in   []string
+		want string // joined result, or "error"
+	}{
+		{TierProvisioned, nil, "etcd,controlplane,worker"},
+		{TierProvisioned, []string{"worker"}, "worker"},
+		{TierProvisioned, []string{"controlplane", "etcd"}, "etcd,controlplane"},
+		{TierProvisioned, []string{"worker", "worker"}, "error"},
+		{TierProvisioned, []string{"master"}, "error"},
+		{TierProvisioned, []string{""}, "error"},
+		{TierAttached, nil, ""},
+		{TierAttached, []string{"worker"}, "error"},
+	} {
+		got, err := JoinRoles(c.tier, c.in)
+		s := strings.Join(got, ",")
+		if err != nil {
+			s = "error"
+		}
+		if s != c.want {
+			t.Errorf("%s %v: got %q (%v), want %q", c.tier, c.in, s, err, c.want)
 		}
 	}
 }
